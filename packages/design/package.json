@@ -1,0 +1,17 @@
+{
+  "name": "@reffect/design",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "description": "Reffect brand tokens: one source of truth for CSS (Tailwind v4) and TypeScript.",
+  "exports": {
+    ".": "./src/tokens.ts",
+    "./theme.css": "./src/theme.css"
+  },
+  "scripts": {
+    "build": "node scripts/build-css.ts",
+    "check": "node scripts/build-css.ts --check",
+    "typecheck": "tsc --noEmit"
+  }
+}

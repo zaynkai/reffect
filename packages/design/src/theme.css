@@ -31,7 +31,7 @@
   --radius-lg: 16px;
   --radius-xl: 24px;
 
-  --font-sans: var(--font-ui, "IBM Plex Sans Arabic"), ui-sans-serif, system-ui, "Segoe UI", Tahoma, sans-serif;
+  --font-sans: "Readex Pro Variable", "Readex Pro", ui-sans-serif, system-ui, "Segoe UI", Tahoma, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);

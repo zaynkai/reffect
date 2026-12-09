@@ -47,8 +47,8 @@ export const radius = {
 } as const;
 
 export const font = {
-  // `--font-ui` is injected by the web app (next/font); the rest is the fallback chain.
-  sans: 'var(--font-ui, "IBM Plex Sans Arabic"), ui-sans-serif, system-ui, "Segoe UI", Tahoma, sans-serif',
+  // Readex Pro covers Arabic and Latin. The web app loads it from @fontsource-variable/readex-pro.
+  sans: '"Readex Pro Variable", "Readex Pro", ui-sans-serif, system-ui, "Segoe UI", Tahoma, sans-serif',
   mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
 } as const;
 

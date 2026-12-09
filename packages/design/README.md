@@ -26,6 +26,8 @@ the product comes from this file.
 
 ## Rules
 
+- `canvas` (pure black) is the page background of the marketing site and auth pages. `bg` and `panel`
+  are the studio's surfaces, and serve as card surfaces on the site.
 - Dark-first. A light theme comes later, as a second set of the same semantic names.
 - Brand colors (cyan, amber, crimson) are accents: small touches, not large backgrounds.
 - Timeline signals follow the brand document: audio is cyan, text is amber, effects and export are crimson.

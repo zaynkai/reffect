@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Reffect",
+    "description": "Fast, private video editing that runs in your browser."
+  },
+  "home": {
+    "tagline": "Edit fast in your browser. Nothing leaves your device."
+  },
+  "locale": {
+    "switchLabel": "Change language"
+  }
+}

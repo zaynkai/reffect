@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+
+# builds
+.next/
+dist/
+out/
+*.tsbuildinfo
+
+# env (keep the example file)
+.env
+.env.*
+!.env.example
+
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# test media (never commit sample videos)
+sandbox/**/*.mp4
+sandbox/**/*.mov
+sandbox/**/*.mkv
+sandbox/**/public/*.js
+sandbox/**/public/*.js.map

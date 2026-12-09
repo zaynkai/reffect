@@ -1,0 +1,23 @@
+@import "tailwindcss";
+@import "@reffect/design/theme.css";
+
+/* Readex Pro (variable): Arabic and Latin from the same family. Self-hosted via npm. */
+@import "@fontsource-variable/readex-pro";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    background-color: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-cyan) 35%, transparent);
+  }
+}

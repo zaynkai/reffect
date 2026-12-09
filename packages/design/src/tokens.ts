@@ -6,6 +6,10 @@
  */
 
 export const color = {
+  // Page background for the marketing site and auth pages (pure black, TikTok-style).
+  // The studio keeps bg/panel below; on the site, bg is the card surface above this canvas.
+  canvas: '#000000',
+
   // Neutral UI (dark-first). Names match the brand document.
   bg: '#171717', // Neutral-900: main background
   panel: '#262626', // Neutral-800: panels and timeline

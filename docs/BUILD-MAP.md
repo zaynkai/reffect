@@ -27,6 +27,10 @@ flowchart LR
 - The engine is framework-free TypeScript; the UI is a shell on top of it.
 - Styling: Tailwind with brand tokens defined once in `packages/design`.
 - Motion library for UI chrome only, never in the timeline or playhead hot path.
+- Typography: Readex Pro only, for both Arabic and Latin (self-hosted through npm).
+- Site and auth pages use a pure black canvas (`canvas` token); the studio keeps the brand neutrals.
+- Locales: `ar` (default) and `en`, always prefixed (`/ar`, `/en`). A first visit to `/` resolves by
+  `NEXT_LOCALE` cookie, then the browser's Accept-Language, then Arabic. Direction follows the locale.
 
 ## First MVP scope
 

@@ -5,6 +5,7 @@
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
+  --color-canvas: #000000;
   --color-bg: #171717;
   --color-panel: #262626;
   --color-raised: #404040;

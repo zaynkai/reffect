@@ -3,7 +3,7 @@ import { setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import { use } from 'react';
 import { routing } from '@/i18n/routing';
-import { Reveal } from '../_components/Reveal';
+import { Reveal } from '@/app/_components/Reveal';
 
 export default function Home({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = use(params);

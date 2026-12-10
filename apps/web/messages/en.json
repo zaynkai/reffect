@@ -8,5 +8,59 @@
   },
   "locale": {
     "switchLabel": "Change language"
+  },
+  "nav": {
+    "signin": "Sign in",
+    "signup": "Sign up"
+  },
+  "auth": {
+    "signin": {
+      "title": "Welcome back",
+      "subtitle": "Sign in to pick up your projects.",
+      "switchPrompt": "New to Reffect?",
+      "switchAction": "Create an account"
+    },
+    "signup": {
+      "title": "Start editing in seconds",
+      "subtitle": "Create an account to save projects and work from any device.",
+      "switchPrompt": "Already have an account?",
+      "switchAction": "Sign in"
+    },
+    "google": "Continue with Google",
+    "or": "or",
+    "email": {
+      "label": "Email",
+      "placeholder": "name@example.com",
+      "submit": "Continue with email"
+    },
+    "code": {
+      "title": "Enter your code",
+      "subtitle": "We sent a 6-digit code to",
+      "label": "Verification code",
+      "resend": "Resend code",
+      "resendIn": "Resend in {seconds}s",
+      "change": "Use a different email"
+    },
+    "guest": {
+      "label": "Try it without an account",
+      "hint": "Start editing now and sign up later, only if you need to."
+    },
+    "done": {
+      "title": "You're verified",
+      "body": "You're all set. Open the studio to start.",
+      "cta": "Open the studio"
+    },
+    "errors": {
+      "emailInvalid": "Enter a valid email address.",
+      "codeInvalid": "That code isn't right. Try again.",
+      "generic": "Something went wrong. Please try again."
+    },
+    "preview": "Preview only: sign-in isn't connected to a server yet.",
+    "legal": "By continuing you agree to the Terms of Use and Privacy Policy."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "body": "The link may be broken, or the page may have been removed.",
+    "cta": "Back to home"
   }
 }

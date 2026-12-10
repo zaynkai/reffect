@@ -29,6 +29,10 @@ flowchart LR
 - Motion library for UI chrome only, never in the timeline or playhead hot path.
 - Typography: Readex Pro only, for both Arabic and Latin (self-hosted through npm).
 - Site and auth pages use a pure black canvas (`canvas` token); the studio keeps the brand neutrals.
+- Not found: the root layout lives in the dynamic `[locale]` segment, so unmatched URLs use Next's
+  `global-not-found` (behind `experimental.globalNotFound`), which renders its own localized document.
+- Focus style: borders disappear on focus and a 2px cyan shadow ring eases in. Cards have no border;
+  secondary buttons keep theirs. Auth pages use a minimal header (logo and language only).
 - Locales: `ar` (default) and `en`, always prefixed (`/ar`, `/en`). A first visit to `/` resolves by
   `NEXT_LOCALE` cookie, then the browser's Accept-Language, then Arabic. Direction follows the locale.
 

@@ -4,7 +4,7 @@ import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { direction, routing } from '@/i18n/routing';
-import { Header } from '../_components/Header';
+import { MotionProvider } from '../_components/MotionProvider';
 import '../globals.css';
 
 type Props = { children: ReactNode; params: Promise<{ locale: string }> };
@@ -33,8 +33,9 @@ export default async function LocaleLayout({ children, params }: Props) {
     <html lang={locale} dir={direction(locale)}>
       <body className="min-h-dvh">
         <NextIntlClientProvider>
-          <Header />
-          {children}
+          <MotionProvider>
+            {children}
+          </MotionProvider>
         </NextIntlClientProvider>
       </body>
     </html>

@@ -1,0 +1,118 @@
+import type { Us } from './time';
+
+export const SCHEMA_VERSION = 1 as const;
+
+export type Id = string;
+
+export interface Transform {
+  /** Offset from the center, as a fraction of the frame width / height. */
+  x: number;
+  y: number;
+  scale: number;
+  /** Degrees, clockwise. */
+  rotation: number;
+  opacity: number;
+}
+
+export interface TextStyle {
+  fontFamily: string;
+  /** Font size as a fraction of the frame height, so it is resolution independent. */
+  size: number;
+  weight: number;
+  color: string;
+  align: 'start' | 'center' | 'end';
+  background: string | null;
+}
+
+export type EffectName = 'zoom-in' | 'rgb-split' | 'shake' | 'flash' | 'fade';
+
+interface ClipBase {
+  id: Id;
+  /** Position on the timeline. */
+  start: Us;
+  /** Length on the timeline. A clip occupies [start, start + duration). */
+  duration: Us;
+}
+
+export interface VideoClip extends ClipBase {
+  kind: 'video';
+  mediaId: Id;
+  /** Where in the source media this clip begins. Ignored for images. */
+  sourceStart: Us;
+  /** 1 = normal. The clip consumes duration * speed of source time. */
+  speed: number;
+  volume: number;
+  transform: Transform;
+}
+
+export interface AudioClip extends ClipBase {
+  kind: 'audio';
+  mediaId: Id;
+  sourceStart: Us;
+  speed: number;
+  volume: number;
+}
+
+export interface TextClip extends ClipBase {
+  kind: 'text';
+  text: string;
+  style: TextStyle;
+  transform: Transform;
+}
+
+/** Applies to the composite of every track below it (an adjustment layer). */
+export interface EffectClip extends ClipBase {
+  kind: 'effect';
+  effect: EffectName;
+  intensity: number;
+}
+
+export type Clip = VideoClip | AudioClip | TextClip | EffectClip;
+export type TrackKind = Clip['kind'];
+
+export interface Track {
+  id: Id;
+  kind: TrackKind;
+  /** Sorted by start, never overlapping. */
+  clips: Clip[];
+  muted: boolean;
+  hidden: boolean;
+}
+
+export interface MediaRef {
+  id: Id;
+  kind: 'video' | 'audio' | 'image';
+  name: string;
+  /** null for images. */
+  durationUs: Us | null;
+  width: number | null;
+  height: number | null;
+  hasAudio: boolean;
+}
+
+export interface Settings {
+  width: number;
+  height: number;
+  fps: number;
+}
+
+export interface Project {
+  schemaVersion: typeof SCHEMA_VERSION;
+  id: Id;
+  name: string;
+  settings: Settings;
+  media: Record<Id, MediaRef>;
+  /** Index 0 is the bottom layer. */
+  tracks: Track[];
+}
+
+export const IDENTITY_TRANSFORM: Transform = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 };
+
+export const DEFAULT_TEXT_STYLE: TextStyle = {
+  fontFamily: 'Readex Pro',
+  size: 0.05,
+  weight: 600,
+  color: '#FFFFFF',
+  align: 'center',
+  background: null,
+};

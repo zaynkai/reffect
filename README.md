@@ -1,7 +1,7 @@
 # Reffect
 
 A fast, browser-first video editor for short-form creators. All processing happens
-locally in the browser (WebCodecs): no uploads, no install, Arabic-first.
+locally in the browser (WebCodecs): no uploads, no install, Arabic and English.
 
 > Status: early development. Nothing here is production-ready yet.
 

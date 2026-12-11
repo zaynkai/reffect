@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { primaryBtn } from '@/lib/ui';
-import { BrandDots } from './BrandDots';
+import { Logo } from './Logo';
 import { Reveal } from './Reveal';
 
 type Props = {
@@ -13,7 +13,9 @@ type Props = {
 export function NotFoundView({ title, body, cta }: Props) {
   return (
     <main className="mx-auto flex min-h-[calc(100dvh-4rem)] max-w-xl flex-col items-center justify-center gap-6 px-6 pb-16 text-center">
-      <BrandDots />
+      <Reveal>
+        <Logo size="lg" />
+      </Reveal>
       <Reveal>
         {/* A ghosted numeral: present, but it never competes with the message. */}
         <p

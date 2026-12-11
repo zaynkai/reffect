@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from 'react';
 import { normalizeDigits } from '@/lib/auth/client';
 import { focusRing, focusRingError } from '@/lib/ui';
 
@@ -16,6 +16,11 @@ type Props = {
 export function OtpInput({ value, onChange, label, length = 6, disabled, invalid }: Props) {
   const refs = useRef<Array<HTMLInputElement | null>>([]);
   const focusAt = (i: number) => refs.current[Math.min(Math.max(i, 0), length - 1)]?.focus();
+
+  // Ready to type immediately, and again after a wrong code is cleared.
+  useEffect(() => {
+    if (!disabled && value.length === 0) refs.current[0]?.focus({ preventScroll: true });
+  }, [disabled, value.length]);
 
   const onInput = (i: number, raw: string) => {
     const digits = normalizeDigits(raw);
@@ -55,7 +60,11 @@ export function OtpInput({ value, onChange, label, length = 6, disabled, invalid
           onChange={(e) => onInput(i, e.target.value)}
           onKeyDown={(e) => onKeyDown(i, e)}
           onPaste={onPaste}
-          onFocus={() => focusAt(Math.min(i, value.length))}
+          // Pointer presses go to the first empty box; programmatic and keyboard focus are left alone.
+          onMouseDown={(e) => {
+            e.preventDefault();
+            focusAt(Math.min(i, value.length));
+          }}
           inputMode="numeric"
           autoComplete={i === 0 ? 'one-time-code' : 'off'}
           maxLength={length}

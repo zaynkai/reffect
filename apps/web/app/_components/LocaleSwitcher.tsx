@@ -22,7 +22,7 @@ export function LocaleSwitcher() {
       locale={other}
       lang={other}
       aria-label={t('switchLabel')}
-      className="text-fg-muted hover:text-fg rounded-md px-3 py-1.5 text-sm transition-colors"
+      className="text-fg-muted hover:text-fg rounded-md px-3 py-1.5 text-xs transition-colors"
     >
       {NAMES[other]}
     </Link>

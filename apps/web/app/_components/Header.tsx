@@ -16,13 +16,13 @@ export function Header() {
         {/* On phones only the primary action stays; the sign-up page links to sign in. */}
         <Link
           href="/signin"
-          className="text-fg-muted hover:text-fg hidden rounded-md px-3 py-1.5 text-sm transition-colors sm:inline-flex"
+          className="text-fg-muted hover:text-fg hidden rounded-md px-3 py-1.5 text-xs transition-colors xs:inline-flex"
         >
           {t('signin')}
         </Link>
         <Link
           href="/signup"
-          className="hover:bg-fg-muted ms-1 rounded-full bg-white px-4 py-1.5 text-sm font-medium text-black transition-colors"
+          className="hover:bg-fg-muted ms-1 rounded-full bg-white px-4 py-1.5 text-xs font-medium text-black transition-colors"
         >
           {t('signup')}
         </Link>

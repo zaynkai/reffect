@@ -75,7 +75,7 @@ export function LocaleMenu() {
         aria-label={t('switchLabel')}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={onTriggerKeyDown}
-        className={`text-fg-muted hover:text-fg inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm ${focusRing}`}
+        className={`text-fg-muted hover:text-fg inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs ${focusRing}`}
       >
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" />
@@ -98,7 +98,7 @@ export function LocaleMenu() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: tokens.duration.fast, ease: tokens.ease.standard }}
-            className="bg-panel absolute end-0 top-full z-50 mt-2 min-w-44 rounded-xl p-1 shadow-[0_12px_40px_rgb(0_0_0/0.7)]"
+            className="bg-panel absolute end-0 top-full z-50 mt-2 min-w-44 rounded-lg p-1 shadow-[0_12px_40px_rgb(0_0_0/0.7)]"
           >
             {routing.locales.map((l, i) => (
               <button
@@ -112,7 +112,7 @@ export function LocaleMenu() {
                 lang={l}
                 tabIndex={l === locale ? 0 : -1}
                 onClick={() => select(l)}
-                className="hover:bg-raised focus-visible:bg-raised flex min-h-11 w-full items-center justify-between gap-6 rounded-lg px-3 text-start text-sm outline-none transition-colors"
+                className="hover:bg-raised focus-visible:bg-raised flex min-h-11 w-full items-center justify-between gap-6 rounded-lg px-3 text-start text-xs outline-none transition-colors"
               >
                 {LANGUAGES[l].label}
                 {l === locale && (

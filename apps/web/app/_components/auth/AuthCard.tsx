@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion as tokens } from '@reffect/design';
 import { Link } from '@/i18n/navigation';
 import { requestCode, verifyCode } from '@/lib/auth/client';
@@ -27,6 +27,16 @@ export function AuthCard({ mode }: { mode: Mode }) {
   const [pending, setPending] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [notice, setNotice] = useState(false);
+
+  // Focus management: the main input of every step is ready to type into right away.
+  const emailEl = useRef<HTMLInputElement | null>(null);
+  const emailRef = useCallback((el: HTMLInputElement | null) => {
+    emailEl.current = el;
+    el?.focus({ preventScroll: true });
+  }, []);
+  const doneRef = useCallback((el: HTMLAnchorElement | null) => {
+    el?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (step !== 'code' || seconds <= 0) return;
@@ -53,6 +63,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
     e.preventDefault();
     if (!EMAIL_RE.test(email.trim())) {
       setError(t('errors.emailInvalid'));
+      emailEl.current?.focus();
       return;
     }
     void sendCode();
@@ -66,7 +77,10 @@ export function AuthCard({ mode }: { mode: Mode }) {
     try {
       const ok = await verifyCode(email.trim(), value);
       if (ok) setStep('done');
-      else setError(t('errors.codeInvalid'));
+      else {
+        setError(t('errors.codeInvalid'));
+        setCode(''); // clearing re-focuses the first box so the user can retype at once
+      }
     } catch {
       setError(t('errors.generic'));
     } finally {
@@ -96,8 +110,8 @@ export function AuthCard({ mode }: { mode: Mode }) {
             {step === 'start' && (
               <div className="flex flex-col gap-6">
                 <div className="flex flex-col gap-2 text-center">
-                  <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{t(`${mode}.title`)}</h1>
-                  <p className="text-fg-muted text-sm">{t(`${mode}.subtitle`)}</p>
+                  <h1 className="text-xl font-semibold tracking-tight sm:text-xl">{t(`${mode}.title`)}</h1>
+                  <p className="text-fg-muted text-xs">{t(`${mode}.subtitle`)}</p>
                 </div>
 
                 <div className="flex flex-col gap-3">
@@ -116,11 +130,12 @@ export function AuthCard({ mode }: { mode: Mode }) {
                 </div>
 
                 <form onSubmit={onSubmitEmail} noValidate className="flex flex-col gap-3">
-                  <label htmlFor="email" className="text-fg-muted text-sm">
+                  <label htmlFor="email" className="text-fg-muted text-xs">
                     {t('email.label')}
                   </label>
                   <input
                     id="email"
+                    ref={emailRef}
                     type="email"
                     dir="ltr"
                     autoComplete="email"
@@ -138,7 +153,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
                     }`}
                   />
                   {error && (
-                    <p id="auth-error" role="alert" className="text-crimson text-sm">
+                    <p id="auth-error" role="alert" className="text-crimson text-xs">
                       {error}
                     </p>
                   )}
@@ -149,7 +164,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
 
                 <a
                   href={STUDIO_URL}
-                  className={`text-fg-muted hover:text-fg text-center text-sm underline underline-offset-4 transition-colors ${linkFocus}`}
+                  className={`text-fg-muted hover:text-fg text-center text-xs underline underline-offset-4 transition-colors ${linkFocus}`}
                 >
                   {t('guest.label')}
                 </a>
@@ -161,7 +176,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
               <div className="flex flex-col gap-6">
                 <div className="flex flex-col gap-2 text-center">
                   <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{t('code.title')}</h1>
-                  <p className="text-fg-muted text-sm">
+                  <p className="text-fg-muted text-xs">
                     {t('code.subtitle')} <bdi dir="ltr" className="text-fg">{email.trim()}</bdi>
                   </p>
                 </div>
@@ -173,11 +188,11 @@ export function AuthCard({ mode }: { mode: Mode }) {
                   disabled={pending}
                   invalid={!!error}
                 />
-                <div aria-live="polite" className="min-h-5 text-center text-sm">
+                <div aria-live="polite" className="min-h-5 text-center text-xs">
                   {error && <p className="text-crimson">{error}</p>}
                 </div>
 
-                <div className="flex flex-col items-center gap-2 text-sm">
+                <div className="flex flex-col items-center gap-2 text-xs">
                   <button
                     type="button"
                     disabled={seconds > 0 || pending}
@@ -203,8 +218,8 @@ export function AuthCard({ mode }: { mode: Mode }) {
             {step === 'done' && (
               <div className="flex flex-col gap-6 text-center">
                 <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{t('done.title')}</h1>
-                <p className="text-fg-muted text-sm">{t('done.body')}</p>
-                <a href={STUDIO_URL} className={`${primaryBtn} flex items-center justify-center`}>
+                <p className="text-fg-muted text-xs">{t('done.body')}</p>
+                <a ref={doneRef} href={STUDIO_URL} className={`${primaryBtn} flex items-center justify-center`}>
                   {t('done.cta')}
                 </a>
               </div>
@@ -217,7 +232,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
         </p>
       </div>
 
-      <p className="text-fg-muted mt-6 text-center text-sm">
+      <p className="text-fg-muted mt-6 text-center text-xs">
         {t(`${mode}.switchPrompt`)}{' '}
         <Link
           href={mode === 'signin' ? '/signup' : '/signin'}

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-const SIZES = { xs: 20, sm: 28, md: 36, lg: 56, xl: 88 } as const;
+const SIZES = { xs: 16, sm: 24, md: 32, lg: 48, xl: 64, xxl: 96 } as const;
 
 export type LogoSize = keyof typeof SIZES | number;
 

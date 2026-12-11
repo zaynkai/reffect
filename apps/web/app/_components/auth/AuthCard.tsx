@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion as tokens } from '@reffect/design';
 import { Link } from '@/i18n/navigation';
 import { requestCode, verifyCode } from '@/lib/auth/client';
@@ -27,6 +27,16 @@ export function AuthCard({ mode }: { mode: Mode }) {
   const [pending, setPending] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [notice, setNotice] = useState(false);
+
+  // Focus management: the main input of every step is ready to type into right away.
+  const emailEl = useRef<HTMLInputElement | null>(null);
+  const emailRef = useCallback((el: HTMLInputElement | null) => {
+    emailEl.current = el;
+    el?.focus({ preventScroll: true });
+  }, []);
+  const doneRef = useCallback((el: HTMLAnchorElement | null) => {
+    el?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (step !== 'code' || seconds <= 0) return;
@@ -53,6 +63,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
     e.preventDefault();
     if (!EMAIL_RE.test(email.trim())) {
       setError(t('errors.emailInvalid'));
+      emailEl.current?.focus();
       return;
     }
     void sendCode();
@@ -66,7 +77,10 @@ export function AuthCard({ mode }: { mode: Mode }) {
     try {
       const ok = await verifyCode(email.trim(), value);
       if (ok) setStep('done');
-      else setError(t('errors.codeInvalid'));
+      else {
+        setError(t('errors.codeInvalid'));
+        setCode(''); // clearing re-focuses the first box so the user can retype at once
+      }
     } catch {
       setError(t('errors.generic'));
     } finally {
@@ -121,6 +135,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
                   </label>
                   <input
                     id="email"
+                    ref={emailRef}
                     type="email"
                     dir="ltr"
                     autoComplete="email"
@@ -204,7 +219,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
               <div className="flex flex-col gap-6 text-center">
                 <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{t('done.title')}</h1>
                 <p className="text-fg-muted text-sm">{t('done.body')}</p>
-                <a href={STUDIO_URL} className={`${primaryBtn} flex items-center justify-center`}>
+                <a ref={doneRef} href={STUDIO_URL} className={`${primaryBtn} flex items-center justify-center`}>
                   {t('done.cta')}
                 </a>
               </div>

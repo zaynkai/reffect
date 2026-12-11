@@ -33,8 +33,11 @@ flowchart LR
   `global-not-found` (behind `experimental.globalNotFound`), which renders its own localized document.
 - Focus style: borders disappear on focus and a 2px cyan shadow ring eases in. Cards have no border;
   secondary buttons keep theirs. Auth pages use a minimal header (logo and language only).
-- Locales: `ar` (default) and `en`, always prefixed (`/ar`, `/en`). A first visit to `/` resolves by
-  `NEXT_LOCALE` cookie, then the browser's Accept-Language, then Arabic. Direction follows the locale.
+- Locales: `en` (default) and `ar`, always prefixed (`/en`, `/ar`). A first visit to `/` resolves by
+  `NEXT_LOCALE` cookie, then the browser's Accept-Language, then English. Direction follows the locale.
+  A language menu lists every locale in `i18n/routing.ts`; adding one needs its code, a messages file and a
+  name in `i18n/languages.ts` (the compiler enforces the last two).
+- Auth pages focus their main input automatically (email, then the first code box).
 
 ## First MVP scope
 

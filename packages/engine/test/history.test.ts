@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canRedo, canUndo, commit, createHistory, redo, seconds, undo, type History } from '../src';
-import { basic, vclip } from './helpers';
+import { canRedo, canUndo, commit, commitAll, createHistory, findClip, redo, seconds, undo, type History } from '../src';
+import { basic, media, vclip } from './helpers';
 
 const step = (h: History, cmd: Parameters<typeof commit>[1]): History => {
   const r = commit(h, cmd);
@@ -50,5 +50,41 @@ describe('history', () => {
     h = step(h, { type: 'setSettings', settings: { fps: 60 } });
     expect(h.present.tracks).toBe(before.tracks); // untouched branches are the same objects
     expect(h.present.media).toBe(before.media);
+  });
+});
+
+describe('commitAll', () => {
+  const importCmds = [
+    { type: 'addMedia', media: media('m2', 5) },
+    { type: 'addTrack', trackId: 'v2', kind: 'video' },
+    { type: 'addClip', trackId: 'v2', clip: vclip('x', 0, 2, { mediaId: 'm2' }) },
+  ] as const;
+
+  it('applies several commands as a single undo step', () => {
+    const h0 = createHistory(basic());
+    const r = commitAll(h0, importCmds);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.past.length).toBe(1);
+    expect(Object.keys(r.value.present.media)).toEqual(['m1', 'm2']);
+    expect(r.value.present.tracks.length).toBe(2);
+    const back = undo(r.value);
+    expect(back.present).toBe(h0.present);
+  });
+
+  it('is all or nothing', () => {
+    const h0 = createHistory(basic());
+    const r = commitAll(h0, [importCmds[0], { type: 'removeClip', clipId: 'nope' }]);
+    expect(r.ok).toBe(false);
+    expect(h0.present.media.m2).toBeUndefined();
+  });
+});
+
+describe('findClip', () => {
+  it('finds a clip with its track, or nothing', () => {
+    const p = basic();
+    const f = findClip(p, 'a');
+    expect([f?.track.id, f?.trackIndex, f?.clip.id]).toEqual(['v1', 0, 'a']);
+    expect(findClip(p, 'zzz')).toBeUndefined();
   });
 });

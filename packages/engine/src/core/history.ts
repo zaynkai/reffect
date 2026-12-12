@@ -24,6 +24,21 @@ export function commit(h: History, cmd: Command): Result<History> {
   return ok({ ...h, past, present: r.value, future: [] });
 }
 
+/**
+ * Applies several commands as one undo step (for example importing a video: register the media,
+ * create a track, add the clip). All or nothing: if any command fails, history is unchanged.
+ */
+export function commitAll(h: History, cmds: readonly Command[]): Result<History> {
+  let project = h.present;
+  for (const cmd of cmds) {
+    const r = applyCommand(project, cmd);
+    if (!r.ok) return r;
+    project = r.value;
+  }
+  if (project === h.present) return ok(h);
+  return ok({ ...h, past: [...h.past, h.present].slice(-h.limit), present: project, future: [] });
+}
+
 export const canUndo = (h: History) => h.past.length > 0;
 export const canRedo = (h: History) => h.future.length > 0;
 

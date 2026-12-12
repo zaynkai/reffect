@@ -44,7 +44,7 @@ export const track = {
 } as const;
 
 export const radius = {
-  sm: '6px',
+  sm: '8px', // sections, clips and compact controls in the studio
   md: '10px',
   lg: '16px',
   xl: '24px',

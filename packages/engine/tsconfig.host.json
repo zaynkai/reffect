@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // Browser-only code (WebCodecs, Canvas) lives in src/host and is checked with DOM types.
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["dom-webcodecs"]
+  },
+  "include": ["src"]
+}

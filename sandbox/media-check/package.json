@@ -1,0 +1,20 @@
+{
+  "name": "media-check",
+  "version": "0.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "description": "Sandbox: try the engine's media layer (demux, decode, scrub, thumbnails) on your own videos.",
+  "scripts": {
+    "dev": "esbuild src/main.ts --bundle --outdir=public --sourcemap --servedir=public --serve=8080",
+    "build": "esbuild src/main.ts --bundle --outdir=public --sourcemap",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@reffect/engine": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/dom-webcodecs": "0.1.19",
+    "esbuild": "0.28.2"
+  }
+}

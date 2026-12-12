@@ -2,9 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    // The pure core must stay DOM-free so it runs in Node, workers and tests.
+    // Core and media must stay DOM-free (and Node-free) so they run in Node, workers and tests.
     "lib": ["ES2022"],
     "types": []
   },
-  "include": ["src", "test"]
+  "include": ["src/index.ts", "src/core", "src/media"]
 }

@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2022"],
+    // Tests may read fixture files, so they get Node types; the source does not.
+    "types": ["node"]
+  },
+  "include": ["src/index.ts", "src/core", "src/media", "test"]
+}

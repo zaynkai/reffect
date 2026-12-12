@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reffect engine: media check</title>
+<style>
+  body { background:#000; color:#fff; font-family: system-ui, sans-serif; margin:0; padding:16px; max-width:760px; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  button, input[type=file] { margin:4px 0; }
+  button { background:#fff; color:#000; border:0; border-radius:999px; padding:8px 16px; font-size:14px; }
+  button:disabled { opacity:.5; }
+  pre { background:#171717; color:#D4D4D4; padding:12px; border-radius:12px; white-space:pre-wrap; font-size:13px; line-height:1.6; }
+  canvas { background:#171717; border-radius:12px; max-width:100%; display:block; margin:8px 0; }
+  input[type=range] { width:100%; }
+  #strip { display:flex; gap:4px; overflow-x:auto; padding:4px 0; }
+  #strip img { height:64px; border-radius:6px; flex:none; }
+</style>
+</head>
+<body>
+<h1>Reffect engine: media check</h1>
+<input type="file" id="file" accept="video/*">
+<div><button id="run" disabled>Run checks</button></div>
+<pre id="out">Pick a video file first.</pre>
+<canvas id="view" width="270" height="480"></canvas>
+<input type="range" id="scrub" min="0" max="0" value="0" disabled>
+<div id="time"></div>
+<div id="strip"></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

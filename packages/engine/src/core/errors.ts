@@ -7,7 +7,9 @@ export type ErrorCode =
   | 'beyond-media'
   | 'media-in-use'
   | 'invalid-project'
-  | 'unsupported-schema';
+  | 'unsupported-schema'
+  | 'media-unreadable'
+  | 'media-unsupported';
 
 export interface EngineError {
   code: ErrorCode;

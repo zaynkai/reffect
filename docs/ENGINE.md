@@ -19,12 +19,16 @@ disagree, fix one of them in the same commit.
 
 ## 2. Boundaries
 
-- Package `@reffect/engine`, single public entry `src/index.ts` (`exports` field). Everything not
-  exported there is internal.
+- Package `@reffect/engine` with three public entries (the `exports` field). Everything not exported
+  from them is internal:
+  - `@reffect/engine`: the pure core (project, commands, history, frame planning, migrations).
+  - `@reffect/engine/media`: media logic with no DOM (demux, seek planning, frame cache, frame provider).
+  - `@reffect/engine/host`: browser-only code (WebCodecs decoder, sequential decode, thumbnails).
 - Forbidden inside the engine: React, Next.js, next-intl, Motion, Tailwind, `@reffect/design`, and any
   import that leaves `src/`. Enforced by `pnpm --filter @reffect/engine check:boundaries`.
-- `src/core/` must stay DOM-free (the TypeScript config has no DOM lib). Browser-specific code
-  (WebCodecs, Canvas, WebGL, Web Audio) will live in `src/host/` and be reached through interfaces.
+- `src/core/` and `src/media/` must stay DOM-free (their TypeScript config has no DOM lib). Browser
+  code (WebCodecs, Canvas, WebGL, Web Audio) lives in `src/host/` and is reached through interfaces
+  such as `DecoderPort`, so the logic around it is tested in Node with fakes.
 - Versioning: the package follows semver. It is published only when a consumer outside this repo exists.
 
 ## 3. Time
@@ -77,7 +81,7 @@ error and never partially apply.
 
 ## 6. History
 
-`createHistory`, `commit`, `undo`, `redo`. Undo is by **snapshots** of immutable projects (structural
+`createHistory`, `commit`, `commitAll`, `undo`, `redo`. `commitAll` applies several commands as ONE undo step, all or nothing (importing a video is three commands: register the media, create the track, add the clip). Undo is by **snapshots** of immutable projects (structural
 sharing keeps them cheap), capped at 100 by default. A failed command leaves history unchanged; a new
 edit clears the redo stack.
 
@@ -108,20 +112,46 @@ interface; it moves to a worker when measurements show it is needed.
 Audio: Web Audio's `AudioContext` exists only on the main thread, so the engine decodes and mixes
 audio, while actual playback and the audio master clock go through a small main-thread host adapter.
 
-## 9. Media storage
+## 9. Media
 
-The engine never owns files. `MediaRef` is metadata; the host resolves a `mediaId` to bytes through a
-`MediaStore` interface (browser implementation on OPFS / IndexedDB). Thumbnails and optional low-res
-proxies are derived data stored by the host, keyed by media id, and always rebuildable.
+**Storage.** The engine never owns files. `MediaRef` is metadata; the host resolves a `mediaId` to bytes
+through a `MediaStore` interface (browser implementation on OPFS / IndexedDB, not built yet). Thumbnails
+and optional low-res proxies are derived data stored by the host, always rebuildable.
 
-Frames are transient: decoded on demand from the nearest keyframe, kept in a small cache, and closed
-when evicted (an open `VideoFrame` pins decoder memory).
+**Demux** (`demuxVideo`). Reads the first video track of an MP4/MOV into samples in decode order, with
+integer-microsecond timestamps shifted so the first frame is at 0, key-frame flags, the codec string,
+the codec configuration record and the **rotation**. Phones record portrait video as landscape frames
+plus a rotation matrix and decoders do not apply it, so the engine reports `rotation` (clockwise
+degrees to turn the picture upright) and `displaySize()`. Whoever draws a frame applies the rotation
+(`drawUpright` does).
+
+**Seek index.** `presentationAt(t)` finds the frame shown at time t (the last frame at or before it).
+`planRun` decides what to decode for a frame: from the key frame at or before it, forward in decode
+order, so B-frame references are always available.
+
+**Two access paths:**
+
+| Path | Used for | How |
+|---|---|---|
+| `FrameProvider.getFrame(t)` | scrubbing, paused frame | decode from the GOP's key frame, flush, keep the target and a few following frames in a small LRU cache; requests run one at a time |
+| `decodeStream({ fromUs, toUs })` | export, playback, thumbnails | one continuous decode in presentation order with backpressure |
+
+**Frame ownership.** Frames are transient. An open `VideoFrame` pins decoder memory, so unwanted
+frames are closed the moment the decoder outputs them. `getFrame` returns a frame **borrowed** from the
+cache: draw it at once and never close it. Frames from `decodeStream` belong to the caller, who must
+close each one.
+
+**Known gaps (planned):** audio tracks; MP4 edit lists (a start offset is normalized, but cuts are not
+applied); mirrored (flipped) video; the whole file is read into memory (fine for phone clips, wrong for
+long footage: the host will stream from a `File`/OPFS later); HEVC on systems where the browser cannot
+decode it (reported as `media-unsupported`, a proxy or an ffmpeg.wasm fallback comes later); no
+low-resolution proxies yet.
 
 ## 10. Errors
 
 Fallible functions return `Result<T>` = `{ ok: true, value } | { ok: false, error: { code, message } }`.
 Codes: `not-found`, `invalid-argument`, `duplicate-id`, `kind-mismatch`, `overlap`, `beyond-media`,
-`media-in-use`, `invalid-project`, `unsupported-schema`. Messages are for developers; clients map codes
+`media-in-use`, `invalid-project`, `unsupported-schema`, `media-unreadable`, `media-unsupported`. Messages are for developers; clients map codes
 to localized text.
 
 ## 11. Saved-project versioning
@@ -136,20 +166,41 @@ to localized text.
 ## 12. Tests
 
 Vitest. The pure core is tested in Node (`pnpm --filter @reffect/engine test`). Sandbox spikes graduate
-into `src/host/` only together with tests for their pure parts.
+into the engine only together with tests for their pure parts. Browser code is verified in a real
+headless Chromium with fixtures whose frame number is encoded in the picture, so a decoded frame can be
+identified exactly; `sandbox/media-check` runs the same ideas on your own videos.
 
 ## 13. Milestones
 
 | | Scope | State |
 |---|---|---|
 | M1 | Project model, commands, history, frame planning, migrations, tests | done |
-| M2 | Media: demux, decode with frame cache, thumbnails (spike 3 graduates here) | next |
-| M3 | Render: compose layers, text, the five effects (Canvas first, WebGL if measurements need it) | |
+| M2 | Media: demux, random-access frame provider with cache, sequential decode, thumbnails, rotation | done |
+| M3 | Render: compose layers, text, the five effects (Canvas first, WebGL if measurements need it) | next |
 | M4 | Export: encode, mux, audio mix, watermark layer | |
 | M5 | Player: preview loop, audio master clock | |
 | M6 | Worker hosting and `capabilities()` | |
 
-## 14. Decisions to confirm
+## 14. Clients
+
+The studio (`apps/studio`, Next.js, client-only) is the first client. How it uses the engine:
+
+- A Zustand store holds the engine's `History` (the project and its undo stack) plus UI state
+  (playhead, selection, zoom). Every edit is a command through `commitAll`; a refused command shows the
+  engine's message and changes nothing.
+- Opened media (`VideoSource`) live next to the project, not inside it: they are re-opened from storage
+  when a project loads.
+- The preview calls `planFrame` and draws the result. Today it draws video layers only
+  (`renderPlan` in the studio); milestone M3 replaces it with the engine's renderer.
+- Playback today is a stopgap: the wall clock drives the playhead (silent), frames come from
+  `FrameProvider` with a larger prefetch window, and the preview skips frames instead of queueing
+  them. The player (milestone M5) replaces it with continuous decode and an audio master clock.
+- Timeline interactions (scrub, move, trim, split) all end in engine commands, so every rule
+  (no overlap, source range, kinds) is enforced in one place.
+- Rule learned the hard way: a store selector must return a stable reference. A selector that builds a
+  new array on every call re-renders forever.
+
+## 15. Decisions to confirm
 
 These differ from, or go beyond, the original technical document. Change them now while it is cheap.
 

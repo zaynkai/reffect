@@ -1,0 +1,22 @@
+// All studio text in one place, ready to be localized (Arabic comes with the studio polish step).
+export const T = {
+  untitled: 'Untitled project',
+  import: 'Import',
+  export: 'Export',
+  media: 'Media',
+  preview: 'Preview',
+  timeline: 'Timeline',
+  play: 'Play',
+  pause: 'Pause',
+  emptyTitle: 'Import a video to start',
+  emptyHint: 'Drop a file here, or choose one. It never leaves your device.',
+  undo: 'Undo',
+  redo: 'Redo',
+  split: 'Split at playhead',
+  delete: 'Delete clip',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  addToTimeline: 'Add to timeline',
+  needSelection: 'Place the playhead inside a clip to split it.',
+  importing: 'Importing\u2026',
+} as const;

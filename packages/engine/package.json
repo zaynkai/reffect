@@ -1,20 +1,26 @@
 {
   "name": "@reffect/engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
   "description": "Reffect editing engine: framework-free TypeScript. The studio is only a client of this package.",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./media": "./src/media/index.ts",
+    "./host": "./src/host/index.ts"
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.host.json && tsc --noEmit -p tsconfig.test.json",
     "check:boundaries": "node scripts/check-boundaries.mjs"
   },
+  "dependencies": {
+    "mp4box": "2.6.0"
+  },
   "devDependencies": {
+    "@types/dom-webcodecs": "0.1.19",
     "vitest": "5.1.2"
   }
 }

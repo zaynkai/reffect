@@ -24,6 +24,16 @@ export interface TextStyle {
   background: string | null;
 }
 
+/** Makes one colour transparent (a green or blue screen). All three are 0..1 except the colour. */
+export interface ChromaKey {
+  /** #RRGGBB */
+  color: string;
+  /** How far from the key colour still counts as background. */
+  similarity: number;
+  /** Width of the soft edge between removed and kept. */
+  smoothness: number;
+}
+
 export type EffectName = 'zoom-in' | 'rgb-split' | 'shake' | 'flash' | 'fade';
 
 interface ClipBase {
@@ -43,6 +53,8 @@ export interface VideoClip extends ClipBase {
   speed: number;
   volume: number;
   transform: Transform;
+  /** Absent or null: the picture is used as it is. */
+  chroma?: ChromaKey | null;
 }
 
 export interface AudioClip extends ClipBase {
@@ -73,6 +85,8 @@ export type TrackKind = Clip['kind'];
 export interface Track {
   id: Id;
   kind: TrackKind;
+  /** What the person called it. Absent: the studio shows a default such as "Video 1". */
+  name?: string;
   /** Sorted by start, never overlapping. */
   clips: Clip[];
   muted: boolean;

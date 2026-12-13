@@ -2,11 +2,22 @@ import { create } from 'zustand';
 import {
   canRedo, canUndo, commit, commitAll, createHistory, createProject, findClip, IDENTITY_TRANSFORM,
   projectDuration, redo, seconds, snapToFrame, undo,
-  type Command, type History, type Id, type Project, type Us, type VideoClip,
+  type Clip, type Command, type History, type Id, type Project, type TextClip, type Us, type VideoClip,
 } from '@reffect/engine';
 import { openVideoSource, type VideoSource } from '@reffect/engine/host';
 import { displaySize } from '@reffect/engine/media';
-import { T } from '../_lib/strings';
+import { DEFAULT_PROJECT_NAME, T } from '../_lib/strings';
+
+export type ClipPatch = Extract<Command, { type: 'updateClip' }>['patch'];
+
+/** One row of the right-click menu. */
+export type MenuItem =
+  | { label: string; hint?: string; danger?: boolean; disabled?: boolean; onSelect(): void }
+  | 'separator';
+
+export const ZOOM_MIN = 12;
+export const ZOOM_MAX = 2400;
+export const ZOOM_DEFAULT = 80; // pixels per second at 100%
 
 export interface ThumbUrl {
   timeUs: Us;
@@ -19,28 +30,66 @@ interface StudioState {
   sources: Record<Id, VideoSource>;
   thumbs: Record<Id, ThumbUrl[]>;
   playhead: Us;
-  selection: Id | null;
+  /** Selected clips; two touching ones together unlock the shared-cut control. */
+  selection: Id[];
   pxPerSecond: number;
+  /** The media item being dragged from the Media panel, if any. */
+  dragMediaId: Id | null;
+  /** The name typed on the start screen; it becomes the project's name with the first import. */
+  draftName: string;
+  /** Start again from the top when playback reaches the end. */
+  loop: boolean;
+  /** Deleting a clip pulls the clips after it back, so no gap is left. */
+  ripple: boolean;
+  /** Full preview: the media card and the timeline step aside. */
+  focus: boolean;
+  /** Copied or cut clips with every detail, as plain copies. `track` groups clips that sat on the same track. */
+  clipboard: { track: Id; kind: Clip['kind']; clip: Clip }[] | null;
+  menu: { x: number; y: number; items: MenuItem[] } | null;
   busy: boolean;
   playing: boolean;
   toast: string | null;
 
   importFiles(files: File[]): Promise<void>;
   addMediaToTimeline(mediaId: Id): void;
+  setDragMedia(id: Id | null): void;
+  setDraftName(name: string): void;
+  openMenu(x: number, y: number, items: MenuItem[]): void;
+  closeMenu(): void;
+  removeMedia(mediaId: Id): void;
+  setZoom(pxPerSecond: number): void;
   /** Applies commands as one undo step. Returns false (and shows why) when the engine refuses. */
   run(cmds: Command | Command[]): boolean;
   undo(): void;
   redo(): void;
   seek(t: Us): void;
   stepFrames(n: number): void;
+  /** Jump by whole seconds, forwards or back. */
+  skip(secondsBy: number): void;
+  toggleLoop(): void;
+  selectAll(): void;
+  copy(): void;
+  cut(): void;
+  paste(): void;
+  duplicate(): void;
+  updateClip(clipId: Id, patch: ClipPatch): void;
+  addText(): void;
   play(): void;
   pause(): void;
   togglePlay(): void;
-  select(id: Id | null): void;
+  select(id: Id | null, additive?: boolean): void;
   splitAtPlayhead(): void;
-  deleteSelected(): void;
+  /** `ripple` overrides the saved setting for this one deletion. */
+  deleteSelected(ripple?: boolean): void;
+  toggleRipple(): void;
+  toggleFocus(): void;
   zoom(factor: number): void;
   showToast(message: string): void;
+}
+
+const RIPPLE_KEY = 'reffect.studio.ripple';
+function readRipple(): boolean {
+  try { return typeof window !== 'undefined' && localStorage.getItem(RIPPLE_KEY) === '1'; } catch { return false; }
 }
 
 const newId = () => crypto.randomUUID();
@@ -56,18 +105,54 @@ export const useStudio = create<StudioState>((set, get) => {
     const p = history.present;
     set({
       history,
-      selection: selection && findClip(p, selection) ? selection : null,
+      selection: selection.filter((id) => findClip(p, id)),
       playhead: clampTime(p, playhead),
     });
   };
 
+  /** Puts copies of the clips down so the earliest starts at `at`, keeping their spacing, tracks and every detail. */
+  const pasteClips = (items: { track: Id; kind: Clip['kind']; clip: Clip }[], at: Us) => {
+    const base = Math.min(...items.map((x) => x.clip.start));
+    const working = get().history.present.tracks.map((t) => ({ id: t.id, kind: t.kind, clips: [...t.clips] }));
+    const cmds: Command[] = [];
+    const created: Id[] = [];
+    const overlaps = (clips: { start: Us; duration: Us }[], s: Us, d: Us) => clips.some((c) => s < c.start + c.duration && s + d > c.start);
+
+    const groups = new Map<Id, typeof items>();
+    for (const it of items) groups.set(it.track, [...(groups.get(it.track) ?? []), it]);
+    for (const group of groups.values()) {
+      const kind = group[0]!.kind;
+      const copies = group.map((g) => ({ ...structuredClone(g.clip), id: newId(), start: at + g.clip.start - base }) as Clip);
+      // The first track of this kind with room for all of them, otherwise a new one on top.
+      let target = working.find((t) => t.kind === kind && copies.every((c) => !overlaps(t.clips, c.start, c.duration)));
+      if (!target) {
+        target = { id: newId(), kind, clips: [] };
+        working.push(target);
+        cmds.push({ type: 'addTrack', trackId: target.id, kind });
+      }
+      for (const clip of copies) {
+        cmds.push({ type: 'addClip', trackId: target.id, clip });
+        target.clips.push(clip);
+        created.push(clip.id);
+      }
+    }
+    if (get().run(cmds)) set({ selection: created });
+  };
+
   return {
-    history: createHistory(createProject({ id: newId(), name: T.untitled })),
+    history: createHistory(createProject({ id: newId(), name: DEFAULT_PROJECT_NAME })),
     sources: {},
     thumbs: {},
     playhead: 0,
-    selection: null,
-    pxPerSecond: 80,
+    selection: [],
+    pxPerSecond: ZOOM_DEFAULT,
+    dragMediaId: null,
+    draftName: '',
+    loop: false,
+    ripple: readRipple(),
+    focus: false,
+    clipboard: null,
+    menu: null,
     busy: false,
     playing: false,
     toast: null,
@@ -95,21 +180,12 @@ export const useStudio = create<StudioState>((set, get) => {
           const { info } = source;
           const shown = displaySize(info);
           const mediaId = newId();
-          const project = get().history.present;
-          const track = project.tracks.find((t) => t.kind === 'video');
-          const trackId = track?.id ?? newId();
-          const start = track ? Math.max(0, ...track.clips.map((c) => c.start + c.duration)) : 0;
-          const clip: VideoClip = {
-            id: newId(), kind: 'video', mediaId, start, duration: info.durationUs,
-            sourceStart: 0, speed: 1, volume: 1, transform: IDENTITY_TRANSFORM,
-          };
-          const cmds: Command[] = [
-            { type: 'addMedia', media: { id: mediaId, kind: 'video', name: file.name, durationUs: info.durationUs, width: shown.width, height: shown.height, hasAudio: false } },
-            ...(track ? [] : [{ type: 'addTrack', trackId, kind: 'video' } as const]),
-            { type: 'addClip', trackId, clip },
-          ];
+          const media = { id: mediaId, kind: 'video' as const, name: file.name, durationUs: info.durationUs, width: shown.width, height: shown.height, hasAudio: false };
+          const firstMedia = Object.keys(get().history.present.media).length === 0;
+          const name = get().draftName.trim();
+          const cmds: Command[] = [...(firstMedia && name ? [{ type: 'renameProject', name } as const] : []), { type: 'addMedia', media }];
           if (!get().run(cmds)) { source.dispose(); continue; }
-          set((s) => ({ sources: { ...s.sources, [mediaId]: source }, selection: clip.id, playhead: start }));
+          set((s) => ({ sources: { ...s.sources, [mediaId]: source } }));
           void makeThumbs(mediaId, source);
         }
       } finally {
@@ -119,17 +195,20 @@ export const useStudio = create<StudioState>((set, get) => {
 
     addMediaToTimeline(mediaId) {
       const { history, sources } = get();
-      const media = history.present.media[mediaId];
+      const p = history.present;
       const source = sources[mediaId];
-      if (!media || !source) return;
-      const track = history.present.tracks.find((t) => t.kind === 'video');
-      if (!track) return;
-      const start = Math.max(0, ...track.clips.map((c) => c.start + c.duration));
+      if (!p.media[mediaId] || !source) return;
+      const track = p.tracks.find((t) => t.kind === 'video');
+      const trackId = track?.id ?? newId();
+      const d = source.info.durationUs;
+      const clips = track?.clips ?? [];
+      const start = Math.max(0, ...clips.map((c) => c.start + c.duration)); // always next to what is already there
       const clip: VideoClip = {
-        id: newId(), kind: 'video', mediaId, start, duration: source.info.durationUs,
+        id: newId(), kind: 'video', mediaId, start, duration: d,
         sourceStart: 0, speed: 1, volume: 1, transform: IDENTITY_TRANSFORM,
       };
-      if (get().run({ type: 'addClip', trackId: track.id, clip })) set({ selection: clip.id, playhead: start });
+      const cmds: Command[] = [...(track ? [] : [{ type: 'addTrack', trackId, kind: 'video' } as const]), { type: 'addClip', trackId, clip }];
+      if (get().run(cmds)) set({ selection: [clip.id], playhead: start });
     },
 
     undo() { apply(undo(get().history)); },
@@ -139,6 +218,70 @@ export const useStudio = create<StudioState>((set, get) => {
       if (get().playing) get().pause(); // scrubbing or stepping takes over from playback
       const p = get().history.present;
       set({ playhead: clampTime(p, snapToFrame(t, fps(p))) });
+    },
+
+    skip(secondsBy) {
+      const wasPlaying = get().playing;
+      get().seek(get().playhead + Math.round(secondsBy * 1e6));
+      if (wasPlaying) get().play(); // skipping must not stop playback
+    },
+
+    toggleLoop() { set((s) => ({ loop: !s.loop })); },
+
+    selectAll() {
+      set({ selection: get().history.present.tracks.flatMap((t) => t.clips.map((c) => c.id)) });
+    },
+
+    copy() {
+      const { selection, history } = get();
+      const picked = selection.flatMap((id) => {
+        const loc = findClip(history.present, id);
+        return loc ? [{ track: loc.track.id, kind: loc.track.kind, clip: structuredClone(loc.clip) }] : [];
+      });
+      if (picked.length) set({ clipboard: picked });
+    },
+
+    cut() {
+      if (!get().selection.length) return;
+      get().copy();
+      get().deleteSelected();
+    },
+
+    paste() {
+      const { clipboard, playhead } = get();
+      if (clipboard) pasteClips(clipboard, playhead);
+    },
+
+    duplicate() {
+      // Straight after the selection, on the same tracks; the clipboard is left alone.
+      const { selection, history } = get();
+      const picked = selection.flatMap((id) => {
+        const loc = findClip(history.present, id);
+        return loc ? [{ track: loc.track.id, kind: loc.track.kind, clip: structuredClone(loc.clip) }] : [];
+      });
+      if (!picked.length) return;
+      pasteClips(picked, Math.max(...picked.map((x) => x.clip.start + x.clip.duration)));
+    },
+
+    updateClip(clipId, patch) { get().run({ type: 'updateClip', clipId, patch }); },
+
+    addText() {
+      const { history, playhead } = get();
+      const p = history.present;
+      const track = p.tracks.find((t) => t.kind === 'text');
+      const trackId = track?.id ?? newId();
+      const d = seconds(3);
+      let start = playhead;
+      for (const c of [...(track?.clips ?? [])].sort((a, b) => a.start - b.start)) {
+        if (start < c.start + c.duration && start + d > c.start) start = c.start + c.duration; // never on top of another text
+      }
+      const clip: TextClip = {
+        id: newId(), kind: 'text', start, duration: d, text: T.textDefault,
+        style: { fontFamily: 'system-ui, sans-serif', size: 0.06, weight: 700, color: '#FFFFFF', align: 'center', background: null },
+        transform: IDENTITY_TRANSFORM,
+      };
+      const cmds: Command[] = [...(track ? [] : [{ type: 'addTrack', trackId, kind: 'text' } as const]), { type: 'addClip', trackId, clip }];
+      if (get().run(cmds)) set({ selection: [clip.id] });
     },
 
     stepFrames(n) {
@@ -161,7 +304,11 @@ export const useStudio = create<StudioState>((set, get) => {
         const proj = get().history.present;
         const last = projectDuration(proj) - Math.round(1e6 / fps(proj));
         const t = snapToFrame(from + (now - t0) * 1000, fps(proj));
-        if (t >= last) { set({ playhead: Math.max(0, last), playing: false }); return; }
+        if (t >= last) {
+          if (get().loop) { set({ playhead: 0, playing: false }); get().play(); return; } // Repeat: straight back to the start
+          set({ playhead: Math.max(0, last), playing: false });
+          return;
+        }
         set({ playhead: t });
         raf = requestAnimationFrame(tick);
       };
@@ -178,27 +325,73 @@ export const useStudio = create<StudioState>((set, get) => {
       else get().play();
     },
 
-    select(id) { set({ selection: id }); },
+    select(id, additive = false) {
+      if (id === null) set({ selection: [] });
+      else if (additive) set((s) => ({ selection: s.selection.includes(id) ? s.selection.filter((x) => x !== id) : [...s.selection, id] }));
+      else set({ selection: [id] });
+    },
 
     splitAtPlayhead() {
       const { history, selection, playhead } = get();
       const p = history.present;
       const inside = (c: { start: Us; duration: Us }) => c.start < playhead && playhead < c.start + c.duration;
-      const target =
-        (selection && findClip(p, selection)?.clip) ||
-        p.tracks.flatMap((t) => t.clips).find(inside);
-      if (!target || !inside(target)) { get().showToast(T.needSelection); return; }
-      const newClipId = newId();
-      if (get().run({ type: 'splitClip', clipId: target.id, at: playhead, newClipId })) set({ selection: newClipId });
+      const picked = selection.map((id) => findClip(p, id)?.clip).filter((c): c is NonNullable<typeof c> => !!c);
+      // Selected clips under the playhead; with nothing selected, whatever clip is under it.
+      const targets = picked.length ? picked.filter(inside) : p.tracks.flatMap((t) => t.clips).filter(inside).slice(0, 1);
+      if (!targets.length) { get().showToast(T.needSelection); return; }
+      const cuts = targets.map((c) => ({ clipId: c.id, newClipId: newId() }));
+      if (get().run(cuts.map((c) => ({ type: 'splitClip', clipId: c.clipId, at: playhead, newClipId: c.newClipId }) as const))) {
+        set({ selection: cuts.map((c) => c.newClipId) });
+      }
     },
 
-    deleteSelected() {
-      const { selection } = get();
-      if (selection) get().run({ type: 'removeClip', clipId: selection });
+    deleteSelected(rippleOverride) {
+      const { selection, history } = get();
+      if (!selection.length) return;
+      const p = history.present;
+      const cmds: Command[] = selection.map((clipId) => ({ type: 'removeClip', clipId }) as const);
+      if (rippleOverride ?? get().ripple) {
+        // Each track closes its own gaps: a clip moves back by the length of everything removed before it.
+        for (const track of p.tracks) {
+          const gone = track.clips.filter((c) => selection.includes(c.id));
+          if (!gone.length) continue;
+          const kept = track.clips.filter((c) => !selection.includes(c.id)).sort((a, b) => a.start - b.start);
+          for (const c of kept) {
+            const shift = gone.filter((g) => g.start < c.start).reduce((sum, g) => sum + g.duration, 0);
+            if (shift > 0) cmds.push({ type: 'moveClip', clipId: c.id, start: c.start - shift });
+          }
+        }
+      }
+      get().run(cmds);
     },
+
+    toggleRipple() {
+      const next = !get().ripple;
+      set({ ripple: next });
+      try { localStorage.setItem(RIPPLE_KEY, next ? '1' : '0'); } catch { /* the choice still holds for this visit */ }
+    },
+
+    toggleFocus() { set((s) => ({ focus: !s.focus })); },
+
+    setDragMedia(id) { set({ dragMediaId: id }); },
+    setDraftName(name) { set({ draftName: name }); },
+    openMenu(x, y, items) { set({ menu: { x, y, items } }); },
+    closeMenu() { set({ menu: null }); },
+
+    removeMedia(mediaId) {
+      if (!get().run({ type: 'removeMedia', mediaId })) return; // refused while a clip still uses it; the toast says so
+      get().sources[mediaId]?.dispose();
+      get().thumbs[mediaId]?.forEach((t) => URL.revokeObjectURL(t.url));
+      set((s) => {
+        const { [mediaId]: _s, ...sources } = s.sources;
+        const { [mediaId]: _t, ...thumbs } = s.thumbs;
+        return { sources, thumbs };
+      });
+    },
+    setZoom(pxPerSecond) { set({ pxPerSecond: Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, pxPerSecond)) }); },
 
     zoom(factor) {
-      set((s) => ({ pxPerSecond: Math.min(600, Math.max(12, s.pxPerSecond * factor)) }));
+      set((s) => ({ pxPerSecond: Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, s.pxPerSecond * factor)) }));
     },
   };
 

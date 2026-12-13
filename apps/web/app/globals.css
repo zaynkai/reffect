@@ -17,6 +17,19 @@
     text-rendering: optimizeLegibility;
   }
 
+  /* Inside the app everything is "default"; only a link that leaves it gets the hand. */
+  a[href] {
+    cursor: pointer;
+  }
+  button,
+  [role='button'],
+  summary,
+  select,
+  label,
+  input[type='range'] {
+    cursor: default;
+  }
+
   ::selection {
     background-color: color-mix(in oklab, var(--color-cyan) 35%, transparent);
   }

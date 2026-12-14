@@ -164,7 +164,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
 
                 <a
                   href={STUDIO_URL}
-                  className={`text-fg-muted hover:text-fg text-center text-xs underline underline-offset-4 transition-colors ${linkFocus}`}
+                  className={`text-fg-muted hover:text-fg text-center text-xs underline underline-offset-4 ${linkFocus}`}
                 >
                   {t('guest.label')}
                 </a>
@@ -197,7 +197,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
                     type="button"
                     disabled={seconds > 0 || pending}
                     onClick={() => void sendCode()}
-                    className={`text-fg-muted hover:text-fg underline underline-offset-4 transition-colors disabled:no-underline disabled:opacity-60 ${linkFocus}`}
+                    className={`text-fg-muted hover:text-fg underline underline-offset-4 disabled:no-underline disabled:opacity-60 ${linkFocus}`}
                   >
                     {seconds > 0 ? t('code.resendIn', { seconds }) : t('code.resend')}
                   </button>
@@ -207,7 +207,7 @@ export function AuthCard({ mode }: { mode: Mode }) {
                       setStep('start');
                       setError(null);
                     }}
-                    className={`text-fg-subtle hover:text-fg-muted transition-colors ${linkFocus}`}
+                    className={`text-fg-subtle hover:text-fg-muted ${linkFocus}`}
                   >
                     {t('code.change')}
                   </button>

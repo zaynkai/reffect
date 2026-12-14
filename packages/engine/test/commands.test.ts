@@ -161,3 +161,44 @@ describe('media and tracks', () => {
     expect(JSON.stringify(p)).toBe(snapshot);
   });
 });
+
+describe('renameProject', () => {
+  it('trims the name and refuses an empty one', () => {
+    const r = applyCommand(basic(), { type: 'renameProject', name: '  My film  ' });
+    expect(r.ok && r.value.name).toBe('My film');
+    expect(errCode(applyCommand(basic(), { type: 'renameProject', name: '   ' }))).toBe('invalid-argument');
+  });
+});
+
+describe('chroma key', () => {
+  const keyed = () => build({ type: 'addMedia', media: media() }, { type: 'addTrack', trackId: 'v1', kind: 'video' }, { type: 'addClip', trackId: 'v1', clip: vclip('a', 0, 2) });
+
+  it('sets, validates and removes a key on a video clip', () => {
+    const p = keyed();
+    const on = applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { chroma: { color: '#00FF00', similarity: 0.4, smoothness: 0.1 } } });
+    expect(on.ok && (on.value.tracks[0]!.clips[0] as { chroma?: unknown }).chroma).toEqual({ color: '#00FF00', similarity: 0.4, smoothness: 0.1 });
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { chroma: { color: 'green', similarity: 0.4, smoothness: 0.1 } } }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { chroma: { color: '#00FF00', similarity: 2, smoothness: 0.1 } } }))).toBe('invalid-argument');
+    if (!on.ok) return;
+    const off = applyCommand(on.value, { type: 'updateClip', clipId: 'a', patch: { chroma: null } });
+    expect(off.ok && (off.value.tracks[0]!.clips[0] as { chroma?: unknown }).chroma).toBeNull();
+  });
+
+  it('does not apply to text clips', () => {
+    const p = build({ type: 'addTrack', trackId: 't1', kind: 'text' }, { type: 'addClip', trackId: 't1', clip: tclip('x', 0, 2) });
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'x', patch: { chroma: null } }))).toBe('invalid-argument');
+  });
+});
+
+describe('renameTrack', () => {
+  it('names a track, trims it, and an empty name restores the default', () => {
+    const p = basic();
+    const named = applyCommand(p, { type: 'renameTrack', trackId: 'v1', name: '  Background  ' });
+    expect(named.ok && named.value.tracks.find((t) => t.id === 'v1')!.name).toBe('Background');
+    if (!named.ok) return;
+    const cleared = applyCommand(named.value, { type: 'renameTrack', trackId: 'v1', name: '   ' });
+    expect(cleared.ok && 'name' in cleared.value.tracks.find((t) => t.id === 'v1')!).toBe(false);
+    expect(errCode(applyCommand(p, { type: 'renameTrack', trackId: 'nope', name: 'x' }))).toBe('not-found');
+    expect(errCode(applyCommand(p, { type: 'renameTrack', trackId: 'v1', name: 'x'.repeat(41) }))).toBe('invalid-argument');
+  });
+});

@@ -1,6 +1,6 @@
 import { fail, ok, type Result } from './errors';
 import type {
-  Clip, EffectName, Id, MediaRef, Project, Settings, TextStyle, Track, TrackKind, Transform,
+  ChromaKey, Clip, EffectName, Id, MediaRef, Project, Settings, TextStyle, Track, TrackKind, Transform,
 } from './types';
 import type { Us } from './time';
 
@@ -12,6 +12,8 @@ export interface ClipPatch {
   style?: Partial<TextStyle>;
   effect?: EffectName;
   intensity?: number;
+  /** null removes the key. */
+  chroma?: ChromaKey | null;
 }
 
 /**
@@ -19,11 +21,13 @@ export interface ClipPatch {
  * deterministic function of (project, command).
  */
 export type Command =
+  | { type: 'renameProject'; name: string }
   | { type: 'setSettings'; settings: Partial<Settings> }
   | { type: 'addMedia'; media: MediaRef }
   | { type: 'removeMedia'; mediaId: Id }
   | { type: 'addTrack'; trackId: Id; kind: TrackKind; index?: number }
   | { type: 'removeTrack'; trackId: Id }
+  | { type: 'renameTrack'; trackId: Id; name: string }
   | { type: 'addClip'; trackId: Id; clip: Clip }
   | { type: 'removeClip'; clipId: Id }
   | { type: 'moveClip'; clipId: Id; start: Us; trackId?: Id }
@@ -80,6 +84,12 @@ function checkClipShape(c: Clip): Result<true> {
 
 export function applyCommand(p: Project, cmd: Command): Result<Project> {
   switch (cmd.type) {
+    case 'renameProject': {
+      const name = cmd.name.trim();
+      if (!name) return fail('invalid-argument', 'name must not be empty');
+      return ok({ ...p, name });
+    }
+
     case 'setSettings': {
       const s = { ...p.settings, ...cmd.settings };
       if (!(s.width > 0 && s.height > 0 && s.fps > 0)) return fail('invalid-argument', 'width, height and fps must be > 0');
@@ -111,6 +121,15 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
     case 'removeTrack': {
       if (!p.tracks.some((t) => t.id === cmd.trackId)) return fail('not-found', `track "${cmd.trackId}" not found`);
       return ok({ ...p, tracks: p.tracks.filter((t) => t.id !== cmd.trackId) });
+    }
+
+    case 'renameTrack': {
+      const i = p.tracks.findIndex((t) => t.id === cmd.trackId);
+      if (i < 0) return fail('not-found', `track "${cmd.trackId}" not found`);
+      const name = cmd.name.trim();
+      if (name.length > 40) return fail('invalid-argument', 'a track name is at most 40 characters');
+      const { name: _previous, ...rest } = p.tracks[i]!;
+      return ok(withTrack(p, i, name ? { ...rest, name } : rest)); // an empty name goes back to the default
     }
 
     case 'addClip': {
@@ -187,7 +206,7 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       const f = locate(p, cmd.clipId);
       if (!f) return fail('not-found', `clip "${cmd.clipId}" not found`);
       const c = f.clip;
-      const { speed, volume, transform, text, style, effect, intensity } = cmd.patch;
+      const { speed, volume, transform, text, style, effect, intensity, chroma } = cmd.patch;
       let next: Clip = c;
       const bad = (what: string) => fail('invalid-argument', `${what} does not apply to a ${c.kind} clip`);
       if (speed !== undefined) {
@@ -203,6 +222,14 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       if (transform !== undefined) {
         if (c.kind !== 'video' && c.kind !== 'text') return bad('transform');
         next = { ...next, transform: { ...(next as { transform: Transform }).transform, ...transform } } as Clip;
+      }
+      if (chroma !== undefined) {
+        if (c.kind !== 'video') return bad('chroma');
+        if (chroma !== null) {
+          if (!/^#[0-9a-fA-F]{6}$/.test(chroma.color)) return fail('invalid-argument', 'chroma color must be #RRGGBB');
+          if (!(chroma.similarity >= 0 && chroma.similarity <= 1) || !(chroma.smoothness >= 0 && chroma.smoothness <= 1)) return fail('invalid-argument', 'similarity and smoothness must be within 0..1');
+        }
+        next = { ...next, chroma } as Clip;
       }
       if (text !== undefined) { if (c.kind !== 'text') return bad('text'); next = { ...next, text } as Clip; }
       if (style !== undefined) {

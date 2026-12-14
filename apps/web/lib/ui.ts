@@ -1,7 +1,7 @@
 // Shared class strings. Literal strings on purpose, so Tailwind can see every class.
 
 const base =
-  'outline-2 outline-transparent transition-[box-shadow,border-color,background-color,opacity] duration-200 ease-standard focus-visible:border-transparent';
+  'outline-2 outline-transparent transition-[box-shadow,border-color] duration-200 ease-standard focus-visible:border-transparent';
 
 /** Focus state: the border disappears and a 2px cyan shadow ring eases in. */
 export const focusRing = `${base} focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]`;

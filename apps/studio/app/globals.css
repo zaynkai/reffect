@@ -20,8 +20,42 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  button {
+  /* Inside the app everything is "default"; only a link that leaves it gets the hand. */
+  a[href] {
     cursor: pointer;
+  }
+  button,
+  [role='button'],
+  summary,
+  select,
+  label,
+  input[type='range'] {
+    cursor: default;
+  }
+
+  /* Slim, quiet scrollbars that follow the studio palette. */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgb(255 255 255 / 0.18);
+    border: 3px solid transparent; /* leaves a 4px visible thumb */
+    background-clip: padding-box;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(255 255 255 / 0.32);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+    }
   }
 
   ::selection {

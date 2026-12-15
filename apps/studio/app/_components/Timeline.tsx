@@ -4,7 +4,7 @@ import { projectDuration, snapToFrame, type Clip, type Id, type TrackColor } fro
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { formatTime } from '../_lib/render';
 import { PEAKS_PER_SECOND } from '../_lib/audio';
-import { LOCALES, T, useLocale } from '../_lib/strings';
+import { T } from '../_lib/strings';
 import { selectProject, useStudio, type ThumbUrl } from '../_state/studio';
 import { FilmIcon, MagnetIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, SpeakerIcon, SpeakerOffIcon, TextIcon, SplitIcon, TrashIcon } from './Icons';
 import { ZoomControl } from './ZoomControl';
@@ -85,6 +85,11 @@ const COLOR_VAR = { cyan: 'var(--color-cyan)', amber: 'var(--color-amber)', crim
 const trackColorOf = (t: { color?: TrackColor }, index: number): TrackColor => t.color ?? PALETTE[index % PALETTE.length]!;
 
 /** scrollLeft counts from the start edge in both directions: 0 at the start, growing towards the end. */
+/**
+ * Time runs left to right in every language, like the transport buttons and the timecode beside the picture.
+ * The panels and labels around the timeline still follow the language. (Flip to true to let time run right to left.)
+ */
+const TIME_RTL = false;
 const scrollPos = (el: HTMLElement, rtl: boolean) => (rtl ? -el.scrollLeft : el.scrollLeft);
 const setScrollPos = (el: HTMLElement, v: number, rtl: boolean) => { el.scrollLeft = rtl ? -v : v; };
 /** Distance of a pointer from the start edge of an element: the time axis begins on the right in RTL. */
@@ -118,7 +123,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
   const [reorder, setReorder] = useState<{ from: number; to: number } | null>(null); // a track label being dragged to a new layer
   const anchorX = useRef<number | null>(null); // zoom anchor (px from the scroller's left) when the cursor drives the zoom
   const fps = project.settings.fps;
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const rtlRef = useRef(rtl);
   rtlRef.current = rtl;
   const duration = projectDuration(project);
@@ -315,7 +320,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
         </div>
       )}
       <div className="relative min-h-0 min-w-0 flex-1">
-      <div ref={scroller} id="timeline-scroller" onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = scrollPos(e.currentTarget, rtlRef.current); setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
+      <div ref={scroller} id="timeline-scroller" dir={TIME_RTL ? 'rtl' : 'ltr'} onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = scrollPos(e.currentTarget, rtlRef.current); setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
         <div
           className="relative min-w-full"
           style={{ width: contentW }}
@@ -419,7 +424,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
 
 /** Its own component, so playback re-renders only this line and not the whole timeline. */
 function Playhead() {
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const playhead = useStudio((s) => s.playhead);
   const pps = useStudio((s) => s.pxPerSecond);
   return (
@@ -457,7 +462,7 @@ function ClipView(props: {
   onTrim(edge: 'start' | 'end', at: number): void;
 }) {
   const { clip, pps, selected, thumbs, label, aspect, fps, limits, edgeOverride } = props;
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const drag = useRef<{ mode: Mode; startX: number; moved: boolean } | null>(null);
   const [live, setLive] = useState<{ mode: Mode; dx: number; target?: string; dy?: number } | null>(null);
 
@@ -644,7 +649,7 @@ function Joint(props: {
   onCommit(a: Clip, b: Clip, to: number): void;
 }) {
   const { a, b, pps, fps, roomA, roomB, live } = props;
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const startX = useRef<number | null>(null);
   const frame = Math.round(1e6 / fps);
   const cut = a.start + a.duration;

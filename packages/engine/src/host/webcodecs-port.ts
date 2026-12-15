@@ -62,6 +62,8 @@ export const decoderConfig = (info: VideoTrackInfo): VideoDecoderConfig => ({
   codec: info.codec,
   codedWidth: info.width,
   codedHeight: info.height,
+  // Let the browser pick hardware or software decoding, whichever it has.
+  hardwareAcceleration: 'no-preference',
   ...(info.description ? { description: info.description } : {}),
 });
 

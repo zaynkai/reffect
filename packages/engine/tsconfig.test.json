@@ -6,5 +6,7 @@
     // Tests may read fixture files, so they get Node types; the source does not.
     "types": ["node"]
   },
-  "include": ["src/index.ts", "src/core", "src/media", "test"]
+  "include": ["src/index.ts", "src/core", "src/media", "test"],
+  // Tests of src/host need DOM types: tsconfig.host.json checks them.
+  "exclude": ["test/host"]
 }

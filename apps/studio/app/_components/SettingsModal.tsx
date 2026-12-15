@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { collectDiagnostics, readLiveMetrics, type DiagnosticsReport } from '../_lib/diagnostics';
 import { DEFAULT_PROJECT_NAME, LOCALES, setLocale, T, useLocale, type Locale } from '../_lib/strings';
 import { selectProject, useStudio } from '../_state/studio';
 import { CheckIcon, SettingsIcon } from './Icons';
 import { Modal } from './Modal';
-import { iconBtn, sectionLabel } from './ui';
+import { iconBtn, pillSecondary, sectionLabel } from './ui';
 
 const SIZES = [
   { ratio: '16:9', w: 1920, h: 1080 },
@@ -18,7 +19,7 @@ const SIZES = [
 const FPS = [24, 25, 30, 50, 60];
 const field = 'bg-canvas text-fg h-9 rounded-md px-3 text-sm outline-none transition-shadow duration-200 ease-standard focus:shadow-[0_0_0_2px_var(--color-cyan)]';
 
-/** The gear in the header, and the settings dialog it opens: the project, the canvas size, the language. */
+/** The gear in the header, and the settings dialog it opens: the project, the canvas size, the language, system diagnostics. */
 export function SettingsButton() {
   const [open, setOpen] = useState(false);
   return (
@@ -136,7 +137,81 @@ function SettingsModal({ onClose }: { onClose(): void }) {
             })}
           </div>
         </section>
+
+        <DiagnosticsSection />
       </div>
     </Modal>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 text-xs">
+      <span className="text-fg-muted shrink-0">{label}</span>
+      <bdi dir="ltr" className="text-fg min-w-0 text-end break-words tabular-nums">{children}</bdi>
+    </div>
+  );
+}
+
+const yesNo = (v: boolean) => (v ? T.diagYes : T.diagNo);
+const names = (list: { label: string | null }[]) => (list.length ? `${list.length}${list.some((d) => d.label) ? ` · ${list.map((d, i) => d.label ?? `#${i + 1}`).join(', ')}` : ''}` : '0');
+
+/** Collected when the dialog opens (so editing never pays for it); only the cheap live numbers refresh while it stays open. */
+function DiagnosticsSection() {
+  const [report, setReport] = useState<DiagnosticsReport | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void collectDiagnostics().then((r) => { if (alive) setReport(r); });
+    const timer = setInterval(() => setReport((r) => (r ? { ...r, ...readLiveMetrics() } : r)), 1000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
+
+  const copy = async () => {
+    if (!report) return;
+    const toast = useStudio.getState().showToast;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      toast(T.diagnosticsCopied);
+    } catch {
+      toast(T.diagnosticsCopyFailed);
+    }
+  };
+
+  const r = report;
+  const none = T.diagUnavailable;
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className={sectionLabel}>{T.settingsSystem}</h3>
+      {!r ? (
+        <p className="text-fg-subtle text-xs">{T.diagCollecting}</p>
+      ) : (
+        <>
+          <div className="bg-canvas flex flex-col gap-2 rounded-md p-3">
+            <Row label={T.diagAppVersion}>{r.app.version}</Row>
+            <Row label={T.diagPlatform}>{r.environment.os}</Row>
+            <Row label={T.diagBrowser}>{`${r.environment.browser} ${r.environment.browserVersion}`.trim()}</Row>
+            <Row label={T.diagHardware}>{`${r.environment.hardwareConcurrency ?? '—'} / ${r.environment.deviceMemoryGb === null ? '—' : `~${r.environment.deviceMemoryGb} GB`}`}</Row>
+            <Row label={T.diagAudioOut}>{r.devices.error ? none : names(r.devices.audioOutputs)}</Row>
+            <Row label={T.diagAudioIn}>{r.devices.error ? none : names(r.devices.audioInputs)}</Row>
+            <Row label={T.diagVideoIn}>{r.devices.error ? none : names(r.devices.videoInputs)}</Row>
+            {r.devices.labelsHidden && <p className="text-fg-subtle text-[11px]">{T.diagLabelsHidden}</p>}
+          </div>
+
+          <div className="bg-canvas flex flex-col gap-2 rounded-md p-3">
+            <h4 className="text-fg text-xs font-medium">{T.diagnosticsTitle}</h4>
+            <Row label={T.diagRenderer}>{r.renderer.fallbackReason ? `${r.renderer.label} — ${r.renderer.fallbackReason}` : r.renderer.label}</Row>
+            <Row label={T.diagDecoder}>
+              {[r.decoder.label, r.decoder.codec, r.decoder.supported === null ? null : `${T.diagSupported}: ${yesNo(r.decoder.supported)}`, r.decoder.reason].filter(Boolean).join(' · ')}
+            </Row>
+            <Row label={T.diagCanvas}>{r.canvas ? r.canvas.summary : none}</Row>
+            <Row label={T.diagGpu}>{r.gpu ? `${r.gpu.label}${r.gpu.software ? ' (software)' : ''} · ${r.gpu.api === 'webgl2' ? 'WebGL2' : 'WebGL1'}` : 'WebGL unavailable'}</Row>
+            <Row label={T.diagFrames}>{r.frames.summary}</Row>
+          </div>
+
+          <button type="button" onClick={copy} className={`${pillSecondary} self-start`}>{T.diagnosticsCopy}</button>
+        </>
+      )}
+    </section>
   );
 }

@@ -4,7 +4,7 @@ import { T } from '../_lib/strings';
 import { formatTime } from '../_lib/render';
 import { selectProject, useStudio } from '../_state/studio';
 import { FileIcon, FilmIcon, ImageIcon, MusicIcon, PlusIcon } from './Icons';
-import { MEDIA_MIME, sectionLabel } from './ui';
+import { iconBtn, MEDIA_MIME, sectionLabel } from './ui';
 
 const KIND = {
   video: { Icon: FilmIcon, label: () => T.kindVideo },
@@ -25,8 +25,9 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center ps-3 pe-1.5">
+      <div className="flex h-10 shrink-0 items-center gap-1 ps-3 pe-1.5">
         <h2 className={sectionLabel}>{T.media}</h2>
+        <button type="button" onClick={onImport} disabled={busy} aria-label={T.addMedia} data-tip={T.addMedia} className={iconBtn}><PlusIcon size={16} /></button>
       </div>
       <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 pb-1.5">
         {media.length === 0 && (
@@ -56,7 +57,7 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
               onClick={() => add(m.id)} data-tip={m.name} className="hover:bg-raised flex w-full items-center gap-2.5 rounded-sm p-1.5 text-start transition-shadow duration-200 ease-standard active:cursor-grabbing">
                 <span className="bg-canvas relative h-12 w-9 shrink-0 overflow-hidden rounded-sm">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {first && <img src={first.url} alt="" className="size-full object-cover" />}
+                  {first ? <img src={first.url} alt="" className="size-full object-cover" /> : m.kind === 'audio' ? <span className="text-fg-subtle flex size-full items-center justify-center"><MusicIcon size={16} /></span> : null}
                 </span>
                 <span className="min-w-0">
                   <bdi dir="ltr" className="block truncate text-xs rtl:text-right">{m.name}</bdi>
@@ -74,17 +75,6 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
             </li>
           );
         })}
-        <li className="pt-1.5">
-          <button
-            type="button"
-            onClick={onImport}
-            disabled={busy}
-            className="border-line-strong text-fg-muted hover:text-fg hover:bg-raised flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-dashed text-xs outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] disabled:opacity-60 disabled:hover:bg-transparent"
-          >
-            <PlusIcon size={16} />
-            {busy ? T.importing : T.addMedia}
-          </button>
-        </li>
       </ul>
     </div>
   );

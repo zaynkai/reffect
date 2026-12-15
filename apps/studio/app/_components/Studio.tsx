@@ -90,6 +90,7 @@ export default function Studio() {
       }
       else if (!mod && key === 's') { e.preventDefault(); s.splitAtPlayhead(); }
       else if (key === 'delete' || key === 'backspace') { e.preventDefault(); s.deleteSelected(e.shiftKey ? !s.ripple : undefined); }
+      else if (!mod && key === 'm') { e.preventDefault(); s.toggleMuteAll(); }
       else if (!mod && key === 'f') { e.preventDefault(); s.toggleFocus(); }
       else if (key === 'escape' && s.focus) { e.preventDefault(); s.toggleFocus(); }
       else if (key === 'arrowleft') { e.preventDefault(); s.stepFrames(e.shiftKey ? -10 : -1); }
@@ -143,7 +144,7 @@ export default function Studio() {
         ref={fileInput}
         id="studio-file-input"
         type="file"
-        accept="video/*,.mp4,.mov,.m4v"
+        accept="video/*,audio/*,.mp4,.mov,.m4v,.mp3,.wav,.m4a,.aac,.ogg,.flac"
         multiple
         hidden
         onChange={(e) => {

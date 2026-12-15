@@ -1,11 +1,12 @@
 'use client';
 
-import { projectDuration, snapToFrame, type Clip, type Id } from '@reffect/engine';
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { projectDuration, snapToFrame, type Clip, type Id, type TrackColor } from '@reffect/engine';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { formatTime } from '../_lib/render';
-import { T } from '../_lib/strings';
+import { PEAKS_PER_SECOND } from '../_lib/audio';
+import { LOCALES, T, useLocale } from '../_lib/strings';
 import { selectProject, useStudio, type ThumbUrl } from '../_state/studio';
-import { FilmIcon, MagnetIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, TextIcon, SplitIcon, TrashIcon } from './Icons';
+import { FilmIcon, MagnetIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, SpeakerIcon, SpeakerOffIcon, TextIcon, SplitIcon, TrashIcon } from './Icons';
 import { ZoomControl } from './ZoomControl';
 import { iconBtn, MEDIA_MIME, sectionCard, sectionLabel } from './ui';
 
@@ -75,6 +76,20 @@ function limitsOf(clip: Clip, clips: Clip[], mediaDuration: number | null | unde
   return { prevEnd, nextStart, minTrimStart, maxTrimEnd, touchPrev, touchNext };
 }
 
+/** The logo's three colours. A track tints its clips with one; unset tracks take them in turn. */
+const PALETTE: TrackColor[] = ['cyan', 'amber', 'crimson'];
+const TINT = { cyan: 'bg-cyan/30', amber: 'bg-amber/35', crimson: 'bg-crimson/30' } as const;
+const BAR = { cyan: 'bg-cyan', amber: 'bg-amber', crimson: 'bg-crimson' } as const;
+const INK = { cyan: 'text-cyan', amber: 'text-amber', crimson: 'text-crimson' } as const;
+const COLOR_VAR = { cyan: 'var(--color-cyan)', amber: 'var(--color-amber)', crimson: 'var(--color-crimson)' } as const;
+const trackColorOf = (t: { color?: TrackColor }, index: number): TrackColor => t.color ?? PALETTE[index % PALETTE.length]!;
+
+/** scrollLeft counts from the start edge in both directions: 0 at the start, growing towards the end. */
+const scrollPos = (el: HTMLElement, rtl: boolean) => (rtl ? -el.scrollLeft : el.scrollLeft);
+const setScrollPos = (el: HTMLElement, v: number, rtl: boolean) => { el.scrollLeft = rtl ? -v : v; };
+/** Distance of a pointer from the start edge of an element: the time axis begins on the right in RTL. */
+const fromStart = (clientX: number, rect: DOMRect, rtl: boolean) => (rtl ? rect.right - clientX : clientX - rect.left);
+
 const KIND_BG = {
   video: 'bg-track-video/25',
   audio: 'bg-track-audio/35',
@@ -88,6 +103,7 @@ export function Timeline({ className = '' }: { className?: string }) {
   const pps = useStudio((s) => s.pxPerSecond);
   const thumbs = useStudio((s) => s.thumbs);
   const dragMediaId = useStudio((s) => s.dragMediaId);
+  const peaks = useStudio((s) => s.peaks);
   const ripple = useStudio((s) => s.ripple);
   const toggleRipple = useStudio((s) => s.toggleRipple);
   const { seek, select, run, zoom, setZoom, splitAtPlayhead, deleteSelected, addMediaToTimeline, setDragMedia } = useStudio.getState();
@@ -99,8 +115,12 @@ export function Timeline({ className = '' }: { className?: string }) {
   const [edges, setEdges] = useState({ left: false, right: false }); // is there more timeline beyond each side?
   const [laneHint, setLaneHint] = useState<string | null>(null); // the lane (or 'new-top' / 'new-bottom') a dragged clip would land on
   const [scrollTop, setScrollTop] = useState(0);
+  const [reorder, setReorder] = useState<{ from: number; to: number } | null>(null); // a track label being dragged to a new layer
   const anchorX = useRef<number | null>(null); // zoom anchor (px from the scroller's left) when the cursor drives the zoom
   const fps = project.settings.fps;
+  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtlRef = useRef(rtl);
+  rtlRef.current = rtl;
   const duration = projectDuration(project);
   const contentW = Math.max(duration / 1e6 + 6, 12) * pps;
 
@@ -113,7 +133,8 @@ export function Timeline({ className = '' }: { className?: string }) {
         const el = scroller.current;
         if (!el) return;
         const px = (s.playhead / 1e6) * s.pxPerSecond + PAD;
-        if (px < el.scrollLeft + PAD || px > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, px - el.clientWidth * 0.1);
+        const pos = scrollPos(el, rtlRef.current);
+        if (px < pos + PAD || px > pos + el.clientWidth - 40) setScrollPos(el, Math.max(0, px - el.clientWidth * 0.1), rtlRef.current);
       }),
     [],
   );
@@ -133,8 +154,8 @@ export function Timeline({ className = '' }: { className?: string }) {
     const headVisible = headX >= 0 && headX <= el.clientWidth;
     const x = override ?? (headVisible ? headX : el.clientWidth / 2);
     const t = override === null && headVisible ? head : (lastScroll.current + x - PAD) / old;
-    el.scrollLeft = Math.min(Math.max(0, t * pps + PAD - x), Math.max(0, el.scrollWidth - el.clientWidth));
-    lastScroll.current = el.scrollLeft;
+    setScrollPos(el, Math.min(Math.max(0, t * pps + PAD - x), Math.max(0, el.scrollWidth - el.clientWidth)), rtlRef.current);
+    lastScroll.current = scrollPos(el, rtlRef.current);
   }, [pps]);
 
   // Ctrl+wheel (and trackpad pinch) zooms around the cursor; a plain wheel scrolls sideways.
@@ -144,11 +165,11 @@ export function Timeline({ className = '' }: { className?: string }) {
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        anchorX.current = e.clientX - el.getBoundingClientRect().left;
+        anchorX.current = fromStart(e.clientX, el.getBoundingClientRect(), rtlRef.current);
         const { pxPerSecond, setZoom: set } = useStudio.getState();
         set(pxPerSecond * Math.exp(-e.deltaY * 0.0025));
       } else if (e.deltaX === 0 && e.deltaY !== 0 && el.scrollHeight <= el.clientHeight + 1) {
-        el.scrollLeft += e.deltaY;
+        setScrollPos(el, scrollPos(el, rtlRef.current) + e.deltaY, rtlRef.current);
       }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -159,14 +180,14 @@ export function Timeline({ className = '' }: { className?: string }) {
     const el = scroller.current;
     if (!el || duration === 0) return;
     setZoom((el.clientWidth - PAD * 2) / (duration / 1e6 + 6));
-    el.scrollLeft = 0;
+    setScrollPos(el, 0, rtlRef.current);
   };
 
   const updateEdges = () => {
     const el = scroller.current;
     if (!el) return;
-    const left = el.scrollLeft > 1;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    const left = scrollPos(el, rtlRef.current) > 1; // more beyond the start edge
+    const right = scrollPos(el, rtlRef.current) + el.clientWidth < el.scrollWidth - 1; // more beyond the end edge
     setEdges((p) => (p.left === left && p.right === right ? p : { left, right }));
   };
   useLayoutEffect(updateEdges, [contentW, pps]);
@@ -194,6 +215,13 @@ export function Timeline({ className = '' }: { className?: string }) {
     openMenu(x, y, [
       { label: T.splitHere, disabled: !(atUs > clip.start && atUs < clipEnd), onSelect: () => { go(atUs); splitAtPlayhead(); } },
       { label: T.split, hint: 'S', disabled: !(playhead > clip.start && playhead < clipEnd), onSelect: splitAtPlayhead },
+      ...(clip.kind === 'video' || clip.kind === 'audio'
+        ? [
+            'separator' as const,
+            ...(clip.kind === 'video' && project.media[clip.mediaId]?.hasAudio ? [{ label: T.extractAudio, onSelect: () => useStudio.getState().extractAudio(clip.id) }] : []),
+            ...(project.media[clip.mediaId]?.hasAudio ? [{ label: clip.muted ? T.unmute : T.mute, onSelect: () => useStudio.getState().updateClip(clip.id, { muted: !clip.muted }) }] : []),
+          ]
+        : []),
       'separator',
       { label: T.moveUp, onSelect: () => moveLane(clip, 'up') },
       { label: T.moveDown, onSelect: () => moveLane(clip, 'down') },
@@ -234,7 +262,7 @@ export function Timeline({ className = '' }: { className?: string }) {
 
   const seekFrom = (e: PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    seek(((e.clientX - rect.left) / pps) * 1e6);
+    seek((fromStart(e.clientX, rect, rtl) / pps) * 1e6);
   };
 
   const step = STEPS.find((s) => s * pps >= 72) ?? 600;
@@ -246,7 +274,7 @@ export function Timeline({ className = '' }: { className?: string }) {
 
   // A dropped item always lands right after the last clip, so the ghost shows exactly that spot.
   const dragDur = dragMediaId ? project.media[dragMediaId]?.durationUs ?? 0 : 0;
-  const ghostStart = dropping && dragDur ? Math.max(0, ...(project.tracks.find((t) => t.kind === 'video')?.clips ?? []).map((c) => c.start + c.duration)) : null;
+  const ghostStart = dropping && dragDur ? Math.max(0, ...(project.tracks.find((t) => t.kind === (dragMediaId && project.media[dragMediaId]?.kind === 'audio' ? 'audio' : 'video'))?.clips ?? []).map((c) => c.start + c.duration)) : null;
 
   return (
     <section className={`${sectionCard} ${className}`} aria-label={T.timeline}>
@@ -266,16 +294,27 @@ export function Timeline({ className = '' }: { className?: string }) {
 
       <div className="flex min-h-0 flex-1">
       {!noClips && (
-        <div dir="ltr" className="relative w-28 shrink-0 overflow-hidden ps-3">
-          <div className="flex flex-col gap-1" style={{ transform: `translateY(${-scrollTop}px)`, paddingTop: RULER_H + 4 }}>
-            {tracks.map((track) => (
-              <TrackHeader key={track.id} track={track} label={trackLabel(track)} />
+        <div className="relative w-28 shrink-0 overflow-hidden ps-3">
+          <div className="relative flex flex-col gap-1" style={{ transform: `translateY(${-scrollTop}px)`, paddingTop: RULER_H + 4 }}>
+            {tracks.map((track, index) => (
+              <TrackHeader
+                key={track.id}
+                track={track}
+                label={trackLabel(track)}
+                index={index}
+                count={tracks.length}
+                color={trackColorOf(track, project.tracks.indexOf(track))}
+                onReorder={setReorder}
+              />
             ))}
+            {reorder && reorder.from !== reorder.to && (
+              <span aria-hidden className="bg-cyan pointer-events-none absolute inset-x-0 z-30 h-0.5" style={{ top: RULER_H + 4 + (reorder.to > reorder.from ? (reorder.to + 1) * (TRACK_H + 4) - 3 : reorder.to * (TRACK_H + 4) - 3) }} />
+            )}
           </div>
         </div>
       )}
       <div className="relative min-h-0 min-w-0 flex-1">
-      <div ref={scroller} dir="ltr" id="timeline-scroller" onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = e.currentTarget.scrollLeft; setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
+      <div ref={scroller} id="timeline-scroller" onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = scrollPos(e.currentTarget, rtlRef.current); setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
         <div
           className="relative min-w-full"
           style={{ width: contentW }}
@@ -309,11 +348,11 @@ export function Timeline({ className = '' }: { className?: string }) {
             {/* minor ticks: one cheap gradient instead of thousands of elements */}
             <div
               className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5"
-              style={{ backgroundImage: `repeating-linear-gradient(to right, rgb(255 255 255 / 0.14) 0, rgb(255 255 255 / 0.14) 1px, transparent 1px, transparent ${minorPx}px)` }}
+              style={{ backgroundImage: `repeating-linear-gradient(to ${rtl ? 'left' : 'right'}, rgb(255 255 255 / 0.14) 0, rgb(255 255 255 / 0.14) 1px, transparent 1px, transparent ${minorPx}px)` }}
             />
             {ticks.map((i) => (
-              <span key={i} className="text-fg-subtle absolute top-0 h-full border-s border-white/15 ps-1.5 pt-1 text-[10px] leading-none whitespace-nowrap tabular-nums" style={{ left: i * step * pps }}>
-                {formatTime(Math.round(i * step * 1e6))}
+              <span key={i} className="text-fg-subtle absolute top-0 h-full border-s border-white/15 ps-1.5 pt-1 text-[10px] leading-none whitespace-nowrap tabular-nums" style={{ insetInlineStart: i * step * pps }}>
+                <bdi>{formatTime(Math.round(i * step * 1e6))}</bdi>
               </span>
             ))}
           </div>
@@ -341,6 +380,9 @@ export function Timeline({ className = '' }: { className?: string }) {
                     onContext={(x, y, at) => openClipMenu(clip, x, y, at)}
                     limits={limitsOf(clip, track.clips, project.media[(clip as { mediaId?: Id }).mediaId ?? '']?.durationUs)}
                     onSelect={(mode) => selectClip(clip.id, mode)}
+                    peaks={'mediaId' in clip ? peaks[clip.mediaId] : undefined}
+                    hasAudio={'mediaId' in clip && !!project.media[clip.mediaId]?.hasAudio}
+                    tint={trackColorOf(track, project.tracks.indexOf(track))}
                     ownTrackId={track.id}
                     allTracks={project.tracks}
                     onLaneHint={setLaneHint}
@@ -360,14 +402,14 @@ export function Timeline({ className = '' }: { className?: string }) {
           {laneHint === 'new-top' && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-x-0 z-20 h-0.5" style={{ top: RULER_H + 2 }} />}
           {laneHint === 'new-bottom' && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-x-0 z-20 h-0.5" style={{ top: RULER_H + 4 + tracks.length * (TRACK_H + 4) - 2 }} />}
           {ghostStart !== null && !noClips && (
-            <div className="bg-cyan/20 pointer-events-none absolute z-10 rounded-sm shadow-[inset_0_0_0_2px_var(--color-cyan)]" style={{ left: (ghostStart / 1e6) * pps, width: (dragDur / 1e6) * pps, top: RULER_H + 4, height: TRACK_H }} />
+            <div className="bg-cyan/20 pointer-events-none absolute z-10 rounded-sm shadow-[inset_0_0_0_2px_var(--color-cyan)]" style={{ insetInlineStart: (ghostStart / 1e6) * pps, width: (dragDur / 1e6) * pps, top: RULER_H + 4, height: TRACK_H }} />
           )}
           {!noClips && <Playhead />}
         </div>
       </div>
       {/* edge fades: only on the sides that still have timeline beyond them */}
-      <span aria-hidden className={`from-bg pointer-events-none absolute top-0 bottom-2.5 left-0 z-30 w-14 bg-linear-to-r to-transparent transition-opacity duration-150 ${edges.left ? 'opacity-100' : 'opacity-0'}`} />
-      <span aria-hidden className={`from-bg pointer-events-none absolute top-0 right-0 bottom-2.5 z-30 w-14 bg-linear-to-l to-transparent transition-opacity duration-150 ${edges.right ? 'opacity-100' : 'opacity-0'}`} />
+      <span aria-hidden className={`from-bg pointer-events-none absolute top-0 bottom-2.5 left-0 z-30 w-14 bg-linear-to-r to-transparent transition-opacity duration-150 ${(rtl ? edges.right : edges.left) ? 'opacity-100' : 'opacity-0'}`} />
+      <span aria-hidden className={`from-bg pointer-events-none absolute top-0 right-0 bottom-2.5 z-30 w-14 bg-linear-to-l to-transparent transition-opacity duration-150 ${(rtl ? edges.left : edges.right) ? 'opacity-100' : 'opacity-0'}`} />
       </div>
       </div>
     </section>
@@ -376,10 +418,11 @@ export function Timeline({ className = '' }: { className?: string }) {
 
 /** Its own component, so playback re-renders only this line and not the whole timeline. */
 function Playhead() {
+  const rtl = LOCALES[useLocale()].dir === 'rtl';
   const playhead = useStudio((s) => s.playhead);
   const pps = useStudio((s) => s.pxPerSecond);
   return (
-    <div id="playhead" className="bg-amber pointer-events-none absolute inset-y-0 z-20 w-0.5 -translate-x-1/2" style={{ left: (playhead / 1e6) * pps }}>
+    <div id="playhead" className={`bg-amber pointer-events-none absolute inset-y-0 z-20 w-0.5 ${rtl ? 'translate-x-1/2' : '-translate-x-1/2'}`} style={{ insetInlineStart: (playhead / 1e6) * pps }}>
       <span className="bg-amber absolute top-0 left-1/2 size-2.5 -translate-x-1/2 rounded-b-full" />
     </div>
   );
@@ -402,6 +445,9 @@ function ClipView(props: {
   limits: Limits;
   edgeOverride?: { edge: 'start' | 'end'; to: number; limited: boolean };
   onContext(x: number, y: number, atUs: number): void;
+  tint: TrackColor;
+  peaks?: Float32Array;
+  hasAudio: boolean;
   ownTrackId: Id;
   allTracks: { id: Id; clips: Clip[] }[];
   onLaneHint(hint: string | null): void;
@@ -410,6 +456,7 @@ function ClipView(props: {
   onTrim(edge: 'start' | 'end', at: number): void;
 }) {
   const { clip, pps, selected, thumbs, label, aspect, fps, limits, edgeOverride } = props;
+  const rtl = LOCALES[useLocale()].dir === 'rtl';
   const drag = useRef<{ mode: Mode; startX: number; moved: boolean } | null>(null);
   const [live, setLive] = useState<{ mode: Mode; dx: number; target?: string; dy?: number } | null>(null);
 
@@ -424,7 +471,7 @@ function ClipView(props: {
   const move = (e: PointerEvent<HTMLElement>) => {
     const d = drag.current;
     if (!d) return;
-    const dx = e.clientX - d.startX;
+    const dx = (e.clientX - d.startX) * (rtl ? -1 : 1); // towards the end of time is the same way in both directions
     if (Math.abs(dx) > 3) d.moved = true;
     if (!d.moved) return;
     if (d.mode !== 'move') { setLive({ mode: d.mode, dx }); return; }
@@ -487,7 +534,7 @@ function ClipView(props: {
     if (!d?.moved) return;
     props.onLaneHint(null);
     const target = d.mode === 'move' ? pickLane(e.clientY).target : undefined;
-    const r = resolve(d.mode, e.clientX - d.startX, target);
+    const r = resolve(d.mode, (e.clientX - d.startX) * (rtl ? -1 : 1), target);
     if (d.mode === 'move') props.onMoveTo(r.start, target!);
     else if (d.mode === 'trimStart') props.onTrim('start', r.start);
     else props.onTrim('end', r.end);
@@ -520,18 +567,31 @@ function ClipView(props: {
         e.preventDefault();
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();
-        props.onContext(e.clientX, e.clientY, clip.start + Math.round(((e.clientX - rect.left) / pps) * 1e6));
+        props.onContext(e.clientX, e.clientY, clip.start + Math.round((fromStart(e.clientX, rect, rtl) / pps) * 1e6));
       }}
-      className={`group absolute inset-y-0 touch-none overflow-hidden select-none ${KIND_BG[clip.kind]} ${live ? 'z-10 cursor-grabbing opacity-90' : 'cursor-grab'}`}
+      className={`group absolute inset-y-0 touch-none overflow-hidden select-none ${TINT[props.tint]} ${live ? 'z-10 cursor-grabbing opacity-90' : 'cursor-grab'}`}
       style={{
-        left,
+        insetInlineStart: left,
         width,
         transform: live?.dy ? `translateY(${live.dy}px)` : undefined, // follows the pointer into another lane
         // Where two clips meet, the touching corners go square so they read as one run.
-        borderRadius: `${limits.touchPrev ? '0' : 'var(--radius-sm)'} ${limits.touchNext ? '0' : 'var(--radius-sm)'} ${limits.touchNext ? '0' : 'var(--radius-sm)'} ${limits.touchPrev ? '0' : 'var(--radius-sm)'}`,
+        borderRadius: (() => {
+          const a = limits.touchPrev ? '0' : 'var(--radius-sm)'; // the start side
+          const b = limits.touchNext ? '0' : 'var(--radius-sm)'; // the end side
+          return rtl ? `${b} ${a} ${a} ${b}` : `${a} ${b} ${b} ${a}`; // corners are TL TR BR BL
+        })(),
       }}
     >
       {list && list.length > 0 && <Strip clip={clip as Extract<Clip, { kind: 'video' }>} list={list} tileW={tileW} widthPx={width} pps={pps} />}
+      {props.peaks && (clip.kind === 'audio' || clip.kind === 'video') && (
+        <div aria-hidden className={`pointer-events-none absolute inset-x-0 ${clip.kind === 'audio' ? 'inset-y-1 text-white/70' : 'bottom-[5px] h-4 text-white/45'}`} style={{ transform: rtl ? 'scaleX(-1)' : undefined }}>
+          <Waveform peaks={props.peaks} from={clip.sourceStart / 1e6} span={(clip.duration * clip.speed) / 1e6} widthPx={width} />
+        </div>
+      )}
+      {(clip.kind === 'audio' || clip.kind === 'video') && props.hasAudio && (clip.muted || clip.volume === 0) && (
+        <span aria-hidden className="text-fg absolute end-1.5 top-1.5 z-[6] rounded-sm bg-black/60 p-0.5"><SpeakerOffIcon size={11} /></span>
+      )}
+      <span aria-hidden className={`pointer-events-none absolute inset-x-0 bottom-0 h-[3px] ${BAR[props.tint]}`} />
       <span className="pointer-events-none absolute inset-x-2 top-1.5 truncate text-[10px] leading-none font-medium text-white drop-shadow-[0_1px_2px_rgb(0_0_0/0.8)]">{label}</span>
       {/* outline drawn inside the clip, 2px for hover and selection alike */}
       <span className={`pointer-events-none absolute inset-0 z-[5] rounded-[inherit] ${selected ? (hot ? 'shadow-[inset_0_0_0_2px_var(--color-crimson)]' : 'shadow-[inset_0_0_0_2px_var(--color-cyan)]') : 'shadow-[inset_0_0_0_1px_rgb(255_255_255/0.2)] group-hover:shadow-[inset_0_0_0_2px_rgb(255_255_255/0.3)]'}`} />
@@ -583,6 +643,7 @@ function Joint(props: {
   onCommit(a: Clip, b: Clip, to: number): void;
 }) {
   const { a, b, pps, fps, roomA, roomB, live } = props;
+  const rtl = LOCALES[useLocale()].dir === 'rtl';
   const startX = useRef<number | null>(null);
   const frame = Math.round(1e6 / fps);
   const cut = a.start + a.duration;
@@ -601,17 +662,17 @@ function Joint(props: {
       data-joint={`${a.id}:${b.id}`}
       data-tip={T.moveCut}
       onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); startX.current = e.clientX; }}
-      onPointerMove={(e) => { if (startX.current !== null) props.onLive({ leftId: a.id, rightId: b.id, ...resolve(e.clientX - startX.current) }); }}
+      onPointerMove={(e) => { if (startX.current !== null) props.onLive({ leftId: a.id, rightId: b.id, ...resolve((e.clientX - startX.current) * (rtl ? -1 : 1)) }); }}
       onPointerUp={(e) => {
         if (startX.current === null) return;
-        const { to } = resolve(e.clientX - startX.current);
+        const { to } = resolve((e.clientX - startX.current) * (rtl ? -1 : 1));
         startX.current = null;
         props.onLive(null);
         if (to !== cut) props.onCommit(a, b, to);
       }}
       onPointerCancel={() => { startX.current = null; props.onLive(null); }}
-      className={`absolute top-1/2 z-30 flex h-6 w-4 -translate-x-1/2 -translate-y-1/2 cursor-col-resize touch-none items-center justify-center gap-[3px] rounded-full shadow-[0_0_0_2px_rgb(0_0_0/0.45)] ${live?.limited ? 'bg-crimson' : 'bg-white'}`}
-      style={{ left: ((live?.to ?? cut) / 1e6) * pps }}
+      className={`absolute top-1/2 z-30 flex h-6 w-4 ${rtl ? 'translate-x-1/2' : '-translate-x-1/2'} -translate-y-1/2 cursor-col-resize touch-none items-center justify-center gap-[3px] rounded-full shadow-[0_0_0_2px_rgb(0_0_0/0.45)] ${live?.limited ? 'bg-crimson' : 'bg-white'}`}
+      style={{ insetInlineStart: ((live?.to ?? cut) / 1e6) * pps }}
     >
       <span className="h-3 w-0.5 rounded-full bg-black/60" />
       <span className="h-3 w-0.5 rounded-full bg-black/60" />
@@ -619,33 +680,77 @@ function Joint(props: {
   );
 }
 
-/** The label cell of one lane: icon for what it holds, a name you can change (double-click, or right-click). */
-function TrackHeader({ track, label }: { track: { id: Id; kind: Clip['kind']; name?: string; clips: Clip[] }; label: string }) {
+/** The label cell of one lane: icon and colour for what it holds, a name you can change, and a grip on the whole cell to reorder layers. */
+function TrackHeader({ track, label, index, count, color, onReorder }: {
+  track: { id: Id; kind: Clip['kind']; name?: string; muted?: boolean; clips: Clip[] };
+  label: string;
+  /** Position from the top of the list (the top layer is 0). */
+  index: number;
+  count: number;
+  color: TrackColor;
+  onReorder(v: { from: number; to: number } | null): void;
+}) {
   const run = useStudio((st) => st.run);
   const openMenu = useStudio((st) => st.openMenu);
   const [editing, setEditing] = useState(false);
+  const [dy, setDy] = useState<number | null>(null);
   const cancelled = useRef(false);
+  const press = useRef<{ y0: number; moved: boolean; captured: boolean } | null>(null);
   const Icon = TRACK_ICON[track.kind];
+  const slot = TRACK_H + 4;
+  const target = (d: number) => Math.min(count - 1, Math.max(0, Math.round(index + d / slot)));
+  const arrayIndex = count - 1 - index; // the engine lists layers bottom to top
 
   const commit = (value: string) => {
     if (!cancelled.current && value.trim() !== (track.name ?? '')) run({ type: 'renameTrack', trackId: track.id, name: value });
     setEditing(false);
   };
+  const colors: { id: TrackColor; label: string }[] = [{ id: 'cyan', label: T.colorBlue }, { id: 'amber', label: T.colorYellow }, { id: 'crimson', label: T.colorRed }];
+
   return (
     <div
-      className="bg-white/[0.04] flex items-center gap-2 rounded-sm px-2"
-      style={{ height: TRACK_H }}
+      className={`bg-white/[0.04] flex touch-none items-center gap-2 rounded-sm px-2 ${dy !== null ? 'relative z-20 opacity-80' : ''}`}
+      style={{ height: TRACK_H, transform: dy !== null ? `translateY(${dy}px)` : undefined }}
+      onPointerDown={(e) => {
+        if (editing || e.button !== 0 || (e.target as HTMLElement).closest('input, [data-nodrag]')) return;
+        press.current = { y0: e.clientY, moved: false, captured: false };
+      }}
+      onPointerMove={(e) => {
+        const p = press.current;
+        if (!p) return;
+        const d = e.clientY - p.y0;
+        if (!p.moved && Math.abs(d) < 5) return;
+        if (!p.captured) { e.currentTarget.setPointerCapture(e.pointerId); p.captured = true; } // only once it is a drag, so double-click still renames
+        p.moved = true;
+        setDy(d);
+        onReorder({ from: index, to: target(d) });
+      }}
+      onPointerUp={(e) => {
+        const p = press.current;
+        press.current = null;
+        if (!p?.moved) return;
+        const to = target(e.clientY - p.y0);
+        setDy(null);
+        onReorder(null);
+        if (to !== index) run({ type: 'moveTrack', trackId: track.id, index: count - 1 - to });
+      }}
+      onPointerCancel={() => { press.current = null; setDy(null); onReorder(null); }}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
         openMenu(e.clientX, e.clientY, [
           { label: T.renameTrack, onSelect: () => { cancelled.current = false; setEditing(true); } },
           'separator',
+          ...colors.map((c) => ({ label: c.label, swatch: COLOR_VAR[c.id], checked: color === c.id, onSelect: () => run({ type: 'setTrackColor', trackId: track.id, color: c.id }) })),
+          'separator',
+          { label: T.layerForward, disabled: index === 0, onSelect: () => run({ type: 'moveTrack', trackId: track.id, index: arrayIndex + 1 }) },
+          { label: T.layerBackward, disabled: index === count - 1, onSelect: () => run({ type: 'moveTrack', trackId: track.id, index: arrayIndex - 1 }) },
+          'separator',
           { label: T.deleteTrack, danger: true, disabled: track.clips.length > 0, onSelect: () => run({ type: 'removeTrack', trackId: track.id }) },
         ]);
       }}
     >
-      <span className="text-fg-muted shrink-0"><Icon size={14} /></span>
+      <span className={`${INK[color]} shrink-0 cursor-grab`}><Icon size={14} /></span>
       {editing ? (
         <input
           autoFocus
@@ -663,10 +768,45 @@ function TrackHeader({ track, label }: { track: { id: Id; kind: Clip['kind']; na
           className="bg-canvas text-fg min-w-0 flex-1 rounded-sm px-1.5 py-1 text-xs outline-none focus:shadow-[0_0_0_2px_var(--color-cyan)]"
         />
       ) : (
-        <button type="button" dir="auto" data-tip={label} onDoubleClick={() => { cancelled.current = false; setEditing(true); }} className="text-fg-muted min-w-0 flex-1 truncate text-start text-xs">
+        <button type="button" dir="auto" data-tip={label} onDoubleClick={() => { cancelled.current = false; setEditing(true); }} className="text-fg-muted min-w-0 flex-1 cursor-grab truncate text-start text-xs">
           {label}
         </button>
       )}
+      {(track.kind === 'video' || track.kind === 'audio') && !editing && (
+        <button
+          type="button"
+          data-nodrag
+          aria-pressed={!!track.muted}
+          aria-label={track.muted ? T.unmuteTrack : T.muteTrack}
+          data-tip={track.muted ? T.unmuteTrack : T.muteTrack}
+          onClick={() => run({ type: 'setTrackMuted', trackId: track.id, muted: !track.muted })}
+          className={`inline-flex size-5 shrink-0 items-center justify-center rounded-sm ${track.muted ? 'text-crimson' : 'text-fg-subtle hover:text-fg'}`}
+        >
+          {track.muted ? <SpeakerOffIcon size={13} /> : <SpeakerIcon size={13} />}
+        </button>
+      )}
     </div>
+  );
+}
+
+/** The sound of a clip as a row of vertical bars, one every couple of pixels, drawn from the stored loudness. */
+function Waveform({ peaks, from, span, widthPx }: { peaks: Float32Array; from: number; span: number; widthPx: number }) {
+  const d = useMemo(() => {
+    const n = Math.max(2, Math.min(1500, Math.round(widthPx / 2)));
+    let out = '';
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor((from + (i / n) * span) * PEAKS_PER_SECOND);
+      const b = Math.max(a + 1, Math.ceil((from + ((i + 1) / n) * span) * PEAKS_PER_SECOND));
+      let peak = 0;
+      for (let k = Math.max(0, a); k < Math.min(peaks.length, b); k++) if (peaks[k]! > peak) peak = peaks[k]!;
+      const h = Math.max(0.8, Math.min(1, peak * 1.6) * 48); // a little gain so quiet speech is still visible
+      out += `M${i + 0.5} ${50 - h}V${50 + h}`;
+    }
+    return { d: out, n };
+  }, [peaks, from, span, widthPx]);
+  return (
+    <svg viewBox={`0 0 ${d.n} 100`} preserveAspectRatio="none" className="size-full">
+      <path d={d.d} stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" fill="none" />
+    </svg>
   );
 }

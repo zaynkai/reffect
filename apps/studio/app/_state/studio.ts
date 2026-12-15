@@ -1,18 +1,20 @@
 import { create } from 'zustand';
 import {
   canRedo, canUndo, commit, commitAll, createHistory, createProject, findClip, IDENTITY_TRANSFORM,
-  projectDuration, redo, seconds, snapToFrame, undo,
-  type Clip, type Command, type History, type Id, type Project, type TextClip, type Us, type VideoClip,
+  planAudio, projectDuration, redo, seconds, snapToFrame, undo,
+  type AudioClip, type Clip, type Command, type History, type Id, type Project, type TextClip, type Us, type VideoClip,
 } from '@reffect/engine';
 import { openVideoSource, type VideoSource } from '@reffect/engine/host';
 import { displaySize } from '@reffect/engine/media';
+import { computePeaks, decodeAudio, player } from '../_lib/audio';
+import { DEFAULT_FONT } from '../_lib/fonts';
 import { DEFAULT_PROJECT_NAME, T } from '../_lib/strings';
 
 export type ClipPatch = Extract<Command, { type: 'updateClip' }>['patch'];
 
 /** One row of the right-click menu. */
 export type MenuItem =
-  | { label: string; hint?: string; danger?: boolean; disabled?: boolean; onSelect(): void }
+  | { label: string; hint?: string; danger?: boolean; disabled?: boolean; swatch?: string; checked?: boolean; onSelect(): void }
   | 'separator';
 
 export const ZOOM_MIN = 12;
@@ -39,6 +41,13 @@ interface StudioState {
   draftName: string;
   /** Start again from the top when playback reaches the end. */
   loop: boolean;
+  /** Decoded sound, by media: the live player and the exporter both read it. */
+  audio: Record<Id, AudioBuffer>;
+  /** Loudness every 10 ms, by media, for drawing waveforms. */
+  peaks: Record<Id, Float32Array>;
+  /** The master volume, 0..1, and whether it is silenced. They only affect what you hear, never an export. */
+  volume: number;
+  muteAll: boolean;
   /** Deleting a clip pulls the clips after it back, so no gap is left. */
   ripple: boolean;
   /** Full preview: the media card and the timeline step aside. */
@@ -67,6 +76,10 @@ interface StudioState {
   /** Jump by whole seconds, forwards or back. */
   skip(secondsBy: number): void;
   toggleLoop(): void;
+  setVolume(v: number): void;
+  toggleMuteAll(): void;
+  /** Moves a video clip's sound onto its own audio clip and silences the video. */
+  extractAudio(clipId: Id): void;
   selectAll(): void;
   copy(): void;
   cut(): void;
@@ -100,6 +113,11 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let raf = 0;
 
 export const useStudio = create<StudioState>((set, get) => {
+  const startAudio = () => {
+    const s = get();
+    player.start(planAudio(s.history.present), s.audio, s.playhead);
+  };
+
   const apply = (history: History) => {
     const { selection, playhead } = get();
     const p = history.present;
@@ -108,6 +126,7 @@ export const useStudio = create<StudioState>((set, get) => {
       selection: selection.filter((id) => findClip(p, id)),
       playhead: clampTime(p, playhead),
     });
+    if (get().playing) startAudio(); // an edit made while playing changes what is heard from the next instant
   };
 
   /** Puts copies of the clips down so the earliest starts at `at`, keeping their spacing, tracks and every detail. */
@@ -149,6 +168,10 @@ export const useStudio = create<StudioState>((set, get) => {
     dragMediaId: null,
     draftName: '',
     loop: false,
+    audio: {},
+    peaks: {},
+    volume: 1,
+    muteAll: false,
     ripple: readRipple(),
     focus: false,
     clipboard: null,
@@ -174,19 +197,37 @@ export const useStudio = create<StudioState>((set, get) => {
       set({ busy: true });
       try {
         for (const file of files) {
-          const opened = await openVideoSource(await file.arrayBuffer(), { prefetch: 12, cacheSize: 28 });
-          if (!opened.ok) { get().showToast(`${file.name}: ${opened.error.message}`); continue; }
-          const source = opened.value;
-          const { info } = source;
-          const shown = displaySize(info);
+          const audioOnly = file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i.test(file.name);
           const mediaId = newId();
-          const media = { id: mediaId, kind: 'video' as const, name: file.name, durationUs: info.durationUs, width: shown.width, height: shown.height, hasAudio: false };
+          let source: VideoSource | null = null;
+          let media: Project['media'][string];
+          let decoded: Awaited<ReturnType<typeof decodeAudio>>;
+
+          if (audioOnly) {
+            decoded = await decodeAudio(file);
+            if (!decoded.buffer) { get().showToast(`${file.name}: ${decoded.reason === 'too-large' ? T.audioTooLarge : T.audioUnreadable}`); continue; }
+            media = { id: mediaId, kind: 'audio', name: file.name, durationUs: Math.round(decoded.buffer.duration * 1e6), width: null, height: null, hasAudio: true };
+          } else {
+            const opened = await openVideoSource(await file.arrayBuffer(), { prefetch: 12, cacheSize: 28 });
+            if (!opened.ok) { get().showToast(`${file.name}: ${opened.error.message}`); continue; }
+            source = opened.value;
+            const shown = displaySize(source.info);
+            decoded = await decodeAudio(file); // null when the video has no sound
+            if (decoded.reason === 'too-large') get().showToast(`${file.name}: ${T.audioTooLarge}`);
+            media = { id: mediaId, kind: 'video', name: file.name, durationUs: source.info.durationUs, width: shown.width, height: shown.height, hasAudio: !!decoded.buffer };
+          }
+
           const firstMedia = Object.keys(get().history.present.media).length === 0;
           const name = get().draftName.trim();
           const cmds: Command[] = [...(firstMedia && name ? [{ type: 'renameProject', name } as const] : []), { type: 'addMedia', media }];
-          if (!get().run(cmds)) { source.dispose(); continue; }
-          set((s) => ({ sources: { ...s.sources, [mediaId]: source } }));
-          void makeThumbs(mediaId, source);
+          if (!get().run(cmds)) { source?.dispose(); continue; }
+          const buffer = decoded.buffer;
+          set((s) => ({
+            sources: source ? { ...s.sources, [mediaId]: source } : s.sources,
+            audio: buffer ? { ...s.audio, [mediaId]: buffer } : s.audio,
+            peaks: buffer ? { ...s.peaks, [mediaId]: computePeaks(buffer) } : s.peaks,
+          }));
+          if (source) void makeThumbs(mediaId, source);
         }
       } finally {
         set({ busy: false });
@@ -196,18 +237,19 @@ export const useStudio = create<StudioState>((set, get) => {
     addMediaToTimeline(mediaId) {
       const { history, sources } = get();
       const p = history.present;
+      const media = p.media[mediaId];
       const source = sources[mediaId];
-      if (!p.media[mediaId] || !source) return;
-      const track = p.tracks.find((t) => t.kind === 'video');
+      if (!media || (media.kind !== 'audio' && !source)) return;
+      const kind = media.kind === 'audio' ? 'audio' : 'video';
+      const track = p.tracks.find((t) => t.kind === kind);
       const trackId = track?.id ?? newId();
-      const d = source.info.durationUs;
+      const d = media.kind === 'audio' ? (media.durationUs ?? 0) : source!.info.durationUs;
       const clips = track?.clips ?? [];
       const start = Math.max(0, ...clips.map((c) => c.start + c.duration)); // always next to what is already there
-      const clip: VideoClip = {
-        id: newId(), kind: 'video', mediaId, start, duration: d,
-        sourceStart: 0, speed: 1, volume: 1, transform: IDENTITY_TRANSFORM,
-      };
-      const cmds: Command[] = [...(track ? [] : [{ type: 'addTrack', trackId, kind: 'video' } as const]), { type: 'addClip', trackId, clip }];
+      const clip: VideoClip | AudioClip = kind === 'audio'
+        ? { id: newId(), kind: 'audio', mediaId, start, duration: d, sourceStart: 0, speed: 1, volume: 1 }
+        : { id: newId(), kind: 'video', mediaId, start, duration: d, sourceStart: 0, speed: 1, volume: 1, transform: IDENTITY_TRANSFORM };
+      const cmds: Command[] = [...(track ? [] : [{ type: 'addTrack', trackId, kind } as const]), { type: 'addClip', trackId, clip }];
       if (get().run(cmds)) set({ selection: [clip.id], playhead: start });
     },
 
@@ -224,6 +266,39 @@ export const useStudio = create<StudioState>((set, get) => {
       const wasPlaying = get().playing;
       get().seek(get().playhead + Math.round(secondsBy * 1e6));
       if (wasPlaying) get().play(); // skipping must not stop playback
+    },
+
+    setVolume(v) {
+      const volume = Math.min(1, Math.max(0, v));
+      set({ volume, muteAll: volume === 0 ? get().muteAll : false }); // moving the slider un-mutes
+      player.setLevel(volume, get().muteAll);
+    },
+
+    toggleMuteAll() {
+      const muteAll = !get().muteAll;
+      set({ muteAll });
+      player.setLevel(get().volume, muteAll);
+    },
+
+    extractAudio(clipId) {
+      const p = get().history.present;
+      const loc = findClip(p, clipId);
+      const clip = loc?.clip;
+      if (!clip || clip.kind !== 'video' || !p.media[clip.mediaId]?.hasAudio) return;
+      const fits = (clips: Clip[]) => clips.every((c) => clip.start >= c.start + c.duration || clip.start + clip.duration <= c.start);
+      const track = p.tracks.find((t) => t.kind === 'audio' && fits(t.clips));
+      const trackId = track?.id ?? newId();
+      const audioClip: AudioClip = {
+        id: newId(), kind: 'audio', mediaId: clip.mediaId, start: clip.start, duration: clip.duration,
+        sourceStart: clip.sourceStart, speed: clip.speed, volume: clip.volume,
+        ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}), ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}),
+      };
+      const cmds: Command[] = [
+        ...(track ? [] : [{ type: 'addTrack', trackId, kind: 'audio' } as const]),
+        { type: 'addClip', trackId, clip: audioClip },
+        { type: 'updateClip', clipId, patch: { muted: true } },
+      ];
+      if (get().run(cmds)) set({ selection: [audioClip.id] });
     },
 
     toggleLoop() { set((s) => ({ loop: !s.loop })); },
@@ -277,7 +352,7 @@ export const useStudio = create<StudioState>((set, get) => {
       }
       const clip: TextClip = {
         id: newId(), kind: 'text', start, duration: d, text: T.textDefault,
-        style: { fontFamily: 'system-ui, sans-serif', size: 0.06, weight: 700, color: '#FFFFFF', align: 'center', background: null },
+        style: { fontFamily: DEFAULT_FONT, size: 0.06, weight: 700, color: '#FFFFFF', align: 'center', background: null },
         transform: IDENTITY_TRANSFORM,
       };
       const cmds: Command[] = [...(track ? [] : [{ type: 'addTrack', trackId, kind: 'text' } as const]), { type: 'addClip', trackId, clip }];
@@ -298,7 +373,7 @@ export const useStudio = create<StudioState>((set, get) => {
       const from = s.playhead >= end - frame ? 0 : s.playhead; // at the end, play again from the start
       set({ playing: true, playhead: from });
       const t0 = performance.now();
-      // Silent for now: the wall clock drives the playhead. Audio and its master clock arrive with the player milestone.
+      startAudio(); // the wall clock drives the picture; the sound is scheduled from the same instant
       const tick = (now: number) => {
         if (!get().playing) return;
         const proj = get().history.present;
@@ -306,6 +381,7 @@ export const useStudio = create<StudioState>((set, get) => {
         const t = snapToFrame(from + (now - t0) * 1000, fps(proj));
         if (t >= last) {
           if (get().loop) { set({ playhead: 0, playing: false }); get().play(); return; } // Repeat: straight back to the start
+          player.stop();
           set({ playhead: Math.max(0, last), playing: false });
           return;
         }
@@ -317,6 +393,7 @@ export const useStudio = create<StudioState>((set, get) => {
 
     pause() {
       cancelAnimationFrame(raf);
+      player.stop();
       set({ playing: false });
     },
 
@@ -382,6 +459,11 @@ export const useStudio = create<StudioState>((set, get) => {
       if (!get().run({ type: 'removeMedia', mediaId })) return; // refused while a clip still uses it; the toast says so
       get().sources[mediaId]?.dispose();
       get().thumbs[mediaId]?.forEach((t) => URL.revokeObjectURL(t.url));
+      set((s) => {
+        const { [mediaId]: _a, ...audio } = s.audio;
+        const { [mediaId]: _p, ...peaks } = s.peaks;
+        return { audio, peaks };
+      });
       set((s) => {
         const { [mediaId]: _s, ...sources } = s.sources;
         const { [mediaId]: _t, ...thumbs } = s.thumbs;

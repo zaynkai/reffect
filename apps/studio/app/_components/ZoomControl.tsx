@@ -84,7 +84,8 @@ export function ZoomControl({ onFit }: { onFit: () => void }) {
               value={Math.log(pps / ZOOM_MIN) / LOG_RANGE}
               onChange={(e) => setZoom(ZOOM_MIN * Math.exp(parseFloat(e.target.value) * LOG_RANGE))}
               aria-label={T.zoom}
-              className="min-w-0 flex-1 accent-[var(--color-cyan)]"
+              style={{ '--p': `${(Math.log(pps / ZOOM_MIN) / LOG_RANGE) * 100}%` } as React.CSSProperties}
+              className="min-w-0 flex-1"
             />
             <label dir="ltr" className="bg-canvas text-fg flex h-9 w-20 items-center justify-center gap-0.5 rounded-lg text-sm tabular-nums transition-shadow focus-within:shadow-[0_0_0_2px_var(--color-cyan)]">
               <input

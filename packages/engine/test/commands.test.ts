@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCommand, seconds, type Clip, type VideoClip } from '../src';
+import { applyCommand, planAudio, seconds, type Clip, type VideoClip } from '../src';
 import { basic, build, media, tclip, vclip } from './helpers';
 
 const clipsOf = (p: ReturnType<typeof basic>, track = 'v1') => p.tracks.find((t) => t.id === track)!.clips;
@@ -200,5 +200,88 @@ describe('renameTrack', () => {
     expect(cleared.ok && 'name' in cleared.value.tracks.find((t) => t.id === 'v1')!).toBe(false);
     expect(errCode(applyCommand(p, { type: 'renameTrack', trackId: 'nope', name: 'x' }))).toBe('not-found');
     expect(errCode(applyCommand(p, { type: 'renameTrack', trackId: 'v1', name: 'x'.repeat(41) }))).toBe('invalid-argument');
+  });
+});
+
+describe('layers and track colour', () => {
+  const two = () => build({ type: 'addTrack', trackId: 'a', kind: 'video' }, { type: 'addTrack', trackId: 'b', kind: 'video' }, { type: 'addTrack', trackId: 'c', kind: 'text' });
+
+  it('reorders tracks, clamping the index', () => {
+    const top = applyCommand(two(), { type: 'moveTrack', trackId: 'a', index: 99 });
+    expect(top.ok && top.value.tracks.map((t) => t.id)).toEqual(['b', 'c', 'a']);
+    const bottom = applyCommand(two(), { type: 'moveTrack', trackId: 'c', index: 0 });
+    expect(bottom.ok && bottom.value.tracks.map((t) => t.id)).toEqual(['c', 'a', 'b']);
+    expect(errCode(applyCommand(two(), { type: 'moveTrack', trackId: 'zzz', index: 0 }))).toBe('not-found');
+  });
+
+  it('sets and clears a track colour', () => {
+    const on = applyCommand(two(), { type: 'setTrackColor', trackId: 'a', color: 'amber' });
+    expect(on.ok && on.value.tracks[0]!.color).toBe('amber');
+    if (!on.ok) return;
+    const off = applyCommand(on.value, { type: 'setTrackColor', trackId: 'a', color: null });
+    expect(off.ok && 'color' in off.value.tracks[0]!).toBe(false);
+  });
+});
+
+describe('settings and rich text style', () => {
+  it('keeps settings sane', () => {
+    expect(errCode(applyCommand(basic(), { type: 'setSettings', settings: { width: 1080.5 } }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(basic(), { type: 'setSettings', settings: { fps: 500 } }))).toBe('invalid-argument');
+    const ok1 = applyCommand(basic(), { type: 'setSettings', settings: { width: 1920, height: 1080 } });
+    expect(ok1.ok && ok1.value.settings.width).toBe(1920);
+  });
+
+  it('validates shadow and outline on text', () => {
+    const p = build({ type: 'addTrack', trackId: 't1', kind: 'text' }, { type: 'addClip', trackId: 't1', clip: tclip('x', 0, 2) });
+    const good = applyCommand(p, { type: 'updateClip', clipId: 'x', patch: { style: { italic: true, shadow: { color: '#000000', opacity: 0.6, blur: 0.01, x: 0.004, y: 0.004 }, stroke: { color: '#FF002C', width: 0.004 } } } });
+    expect(good.ok).toBe(true);
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'x', patch: { style: { shadow: { color: 'black', opacity: 1, blur: 0, x: 0, y: 0 } } } }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'x', patch: { style: { stroke: { color: '#FFFFFF', width: 0.5 } } } }))).toBe('invalid-argument');
+  });
+});
+
+describe('audio: mute, fades, track mute and the audio plan', () => {
+  const withAudio = () => build(
+    { type: 'addMedia', media: { ...media(), hasAudio: true } },
+    { type: 'addTrack', trackId: 'v1', kind: 'video' },
+    { type: 'addClip', trackId: 'v1', clip: vclip('a', 0, 4) },
+  );
+
+  it('mutes and fades a clip, and refuses fades longer than the clip', () => {
+    const p = withAudio();
+    const m = applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { muted: true, fadeIn: 1_000_000, fadeOut: 500_000 } });
+    expect(m.ok).toBe(true);
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { fadeIn: 3_000_000, fadeOut: 2_000_000 } }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { fadeIn: -1 } }))).toBe('invalid-argument');
+  });
+
+  it('a split keeps the fade-in on the first half and the fade-out on the second', () => {
+    const faded = applyCommand(withAudio(), { type: 'updateClip', clipId: 'a', patch: { fadeIn: 500_000, fadeOut: 500_000 } });
+    if (!faded.ok) throw new Error('setup');
+    const cut = applyCommand(faded.value, { type: 'splitClip', clipId: 'a', at: 2_000_000, newClipId: 'b' });
+    if (!cut.ok) throw new Error('split');
+    const [left, right] = cut.value.tracks[0]!.clips as { fadeIn?: number; fadeOut?: number }[];
+    expect([left!.fadeIn, left!.fadeOut]).toEqual([500_000, undefined]);
+    expect([right!.fadeIn, right!.fadeOut]).toEqual([undefined, 500_000]);
+  });
+
+  it('plans sound only from clips that can make it', () => {
+    const p = withAudio();
+    expect(planAudio(p).map((s) => s.clipId)).toEqual(['a']);
+    const muted = applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { muted: true } });
+    expect(muted.ok && planAudio(muted.value)).toEqual([]);
+    const trackMuted = applyCommand(p, { type: 'setTrackMuted', trackId: 'v1', muted: true });
+    expect(trackMuted.ok && planAudio(trackMuted.value)).toEqual([]);
+    expect(planAudio(build({ type: 'addMedia', media: { ...media(), hasAudio: false } }, { type: 'addTrack', trackId: 'v1', kind: 'video' }, { type: 'addClip', trackId: 'v1', clip: vclip('a', 0, 4) }))).toEqual([]); // media with no audio track
+  });
+
+  it('clamps fades that a later trim left too long', () => {
+    const p = withAudio();
+    const f = applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { fadeIn: 3_000_000, fadeOut: 1_000_000 } });
+    if (!f.ok) throw new Error('setup');
+    const t = applyCommand(f.value, { type: 'trimClip', clipId: 'a', edge: 'end', to: 2_000_000 });
+    if (!t.ok) throw new Error('trim');
+    const seg = planAudio(t.value)[0]!;
+    expect(seg.fadeIn + seg.fadeOut).toBeLessThanOrEqual(seg.duration);
   });
 });

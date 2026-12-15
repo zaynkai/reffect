@@ -35,6 +35,22 @@ function keyOut(canvas: HTMLCanvasElement, key: ChromaKey): void {
   ctx.putImageData(img, 0, 0);
 }
 
+const rgba = (hex: string, a: number) => `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, ${a})`;
+
+type TextStyleLike = { fontFamily: string; size: number; weight: number; italic?: boolean };
+export const fontOf = (s: TextStyleLike, frameH: number) => `${s.italic ? 'italic ' : ''}${s.weight} ${s.size * frameH}px ${s.fontFamily}`;
+
+let measurer: CanvasRenderingContext2D | null = null;
+/** How big a block of text is on a canvas `frameH` pixels tall: the box a selection outline should wrap. */
+export function textBox(text: string, style: TextStyleLike, frameH: number): { w: number; h: number } {
+  measurer ??= document.createElement('canvas').getContext('2d');
+  const px = style.size * frameH;
+  if (!measurer) return { w: px * text.length * 0.5, h: px * 1.25 };
+  measurer.font = fontOf(style, frameH);
+  const lines = text.split('\n');
+  return { w: Math.max(...lines.map((l) => measurer!.measureText(l).width)) + px * 0.8, h: lines.length * px * 1.25 + px * 0.4 };
+}
+
 type Placed = { x: number; y: number; scale: number; rotation: number; opacity: number };
 
 /** Moves the canvas origin to the layer's own frame: position, turn, size and opacity, all around its centre. */
@@ -92,19 +108,35 @@ export async function renderPlan(
       const { text, style, transform } = item.layer;
       place(ctx, transform, width, height);
       const px = style.size * height;
-      ctx.font = `${style.weight} ${px}px ${style.fontFamily}`;
-      ctx.textAlign = 'center';
+      ctx.font = fontOf(style, height);
       ctx.textBaseline = 'middle';
       const lines = text.split('\n');
       const lineH = px * 1.25;
+      const blockW = Math.max(...lines.map((l) => ctx.measureText(l).width));
       const top = height / 2 - ((lines.length - 1) * lineH) / 2;
+      // Lines align inside the block; the block itself sits on the layer's centre.
+      const align = style.align === 'start' ? 'left' : style.align === 'end' ? 'right' : 'center';
+      const x = align === 'left' ? width / 2 - blockW / 2 : align === 'right' ? width / 2 + blockW / 2 : width / 2;
+      ctx.textAlign = align;
       if (style.background) {
-        const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + px * 0.8;
+        const w = blockW + px * 0.8;
         ctx.fillStyle = style.background;
         ctx.fillRect(width / 2 - w / 2, top - lineH / 2 - px * 0.2, w, lines.length * lineH + px * 0.4);
       }
+      if (style.shadow) {
+        ctx.shadowColor = rgba(style.shadow.color, style.shadow.opacity);
+        ctx.shadowBlur = style.shadow.blur * height;
+        ctx.shadowOffsetX = style.shadow.x * height;
+        ctx.shadowOffsetY = style.shadow.y * height;
+      }
+      if (style.stroke && style.stroke.width > 0) {
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = style.stroke.width * height * 2; // half of a centred stroke is hidden under the fill
+        ctx.strokeStyle = style.stroke.color;
+        lines.forEach((l, i) => ctx.strokeText(l, x, top + i * lineH));
+      }
       ctx.fillStyle = style.color;
-      lines.forEach((l, i) => ctx.fillText(l, width / 2, top + i * lineH));
+      lines.forEach((l, i) => ctx.fillText(l, x, top + i * lineH));
     }
     ctx.restore();
   }

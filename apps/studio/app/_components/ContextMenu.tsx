@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useStudio } from '../_state/studio';
+import { CheckIcon } from './Icons';
 
 /** The right-click menu. Whoever asks (a clip, a media item) hands in the rows; this only draws and places them. */
 export function ContextMenu() {
@@ -71,8 +72,11 @@ export function ContextMenu() {
             onClick={() => { close(); item.onSelect(); }}
             className={`flex h-7 w-full items-center justify-between gap-6 rounded-[calc(var(--radius-md)-4px)] px-2.5 text-start text-xs outline-none hover:bg-raised focus-visible:bg-raised disabled:opacity-40 disabled:hover:bg-transparent ${item.danger ? 'text-crimson' : 'text-fg'}`}
           >
-            <span>{item.label}</span>
-            {item.hint && <bdi className="text-fg-subtle text-[11px]">{item.hint}</bdi>}
+            <span className="flex items-center gap-2">
+              {item.swatch && <span aria-hidden className="size-2.5 rounded-full" style={{ background: item.swatch }} />}
+              {item.label}
+            </span>
+            {item.checked ? <CheckIcon size={13} /> : item.hint && <bdi className="text-fg-subtle text-[11px]">{item.hint}</bdi>}
           </button>
         ),
       )}

@@ -2,10 +2,10 @@
 
 import { findClip, planFrame, projectDuration, type Project } from '@reffect/engine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatTime, renderPlan } from '../_lib/render';
+import { formatTime, renderPlan, textBox } from '../_lib/render';
 import { T } from '../_lib/strings';
 import { selectProject, useStudio } from '../_state/studio';
-import { Back10Icon, Forward10Icon, MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RepeatIcon } from './Icons';
+import { Back10Icon, Forward10Icon, MaximizeIcon, MinimizeIcon, PauseIcon, PlayIcon, RepeatIcon, SpeakerIcon, SpeakerOffIcon } from './Icons';
 import { iconBtn, MEDIA_MIME, sectionCard, sectionLabel } from './ui';
 
 const PREVIEW_WIDTH = 540;
@@ -21,6 +21,10 @@ export function Preview({ className = '' }: { className?: string }) {
   const loop = useStudio((s) => s.loop);
   const toggleLoop = useStudio((s) => s.toggleLoop);
   const skip = useStudio((s) => s.skip);
+  const volume = useStudio((s) => s.volume);
+  const muteAll = useStudio((s) => s.muteAll);
+  const setVolume = useStudio((s) => s.setVolume);
+  const toggleMuteAll = useStudio((s) => s.toggleMuteAll);
   const dragMediaId = useStudio((s) => s.dragMediaId);
   const addMediaToTimeline = useStudio((s) => s.addMediaToTimeline);
   const setDragMedia = useStudio((s) => s.setDragMedia);
@@ -35,10 +39,12 @@ export function Preview({ className = '' }: { className?: string }) {
   const cw = focus ? FOCUS_WIDTH : PREVIEW_WIDTH;
   const ch = Math.round((cw * height) / width);
 
-  // Dragging on the picture moves the selected text or video; the centre lines pull it in.
+  // The selected text or video gets a box you can move, resize and turn. The box may sit outside the frame
+  // (that is where an element goes to hide), so it is drawn over the whole preview area, not only the picture.
   const stage = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ px: number; py: number; x0: number; y0: number } | null>(null);
-  const [live, setLive] = useState<{ clipId: string; x: number; y: number; snapX: boolean; snapY: boolean } | null>(null);
+  type Live = { clipId: string; x?: number; y?: number; scale?: number; rotation?: number; size?: number; snapX?: boolean; snapY?: boolean };
+  const drag = useRef<{ mode: 'move' | 'scale' | 'rotate'; px: number; py: number; cx: number; cy: number; x0: number; y0: number; s0: number; r0: number; size0: number; dist0: number; ang0: number } | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
   const target = (() => {
     if (selection.length !== 1 || playing) return null;
     const c = findClip(project, selection[0]!)?.clip;
@@ -47,8 +53,80 @@ export function Preview({ className = '' }: { className?: string }) {
   })();
   const shown = useMemo<Project>(() => {
     if (!live) return project;
-    return { ...project, tracks: project.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.id === live.clipId && 'transform' in c ? { ...c, transform: { ...c.transform, x: live.x, y: live.y } } : c)) })) };
+    return {
+      ...project,
+      tracks: project.tracks.map((t) => ({
+        ...t,
+        clips: t.clips.map((c) => {
+          if (c.id !== live.clipId || !('transform' in c)) return c;
+          const transform = { ...c.transform, ...(live.x !== undefined && { x: live.x }), ...(live.y !== undefined && { y: live.y }), ...(live.scale !== undefined && { scale: live.scale }), ...(live.rotation !== undefined && { rotation: live.rotation }) };
+          return c.kind === 'text' && live.size !== undefined ? { ...c, transform, style: { ...c.style, size: live.size } } : { ...c, transform };
+        }),
+      })),
+    };
   }, [project, live]);
+
+  const begin = (mode: 'move' | 'scale' | 'rotate') => (e: React.PointerEvent<HTMLElement>) => {
+    if (!target || e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = stage.current!.getBoundingClientRect();
+    const t = target.transform;
+    const cx = rect.left + (0.5 + t.x) * rect.width;
+    const cy = rect.top + (0.5 + t.y) * rect.height;
+    drag.current = {
+      mode, px: e.clientX, py: e.clientY, cx, cy, x0: t.x, y0: t.y, s0: t.scale, r0: t.rotation,
+      size0: target.kind === 'text' ? target.style.size : 0,
+      dist0: Math.hypot(e.clientX - cx, e.clientY - cy) || 1,
+      ang0: Math.atan2(e.clientY - cy, e.clientX - cx),
+    };
+  };
+  const move = (e: React.PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    const rect = stage.current?.getBoundingClientRect();
+    if (!d || !target || !rect) return;
+    if (d.mode === 'move') {
+      let x = d.x0 + (e.clientX - d.px) / rect.width;
+      let y = d.y0 + (e.clientY - d.py) / rect.height;
+      const snapX = !e.altKey && Math.abs(x * rect.width) <= SNAP_PX; // Alt turns snapping off
+      const snapY = !e.altKey && Math.abs(y * rect.height) <= SNAP_PX;
+      if (snapX) x = 0;
+      if (snapY) y = 0;
+      setLive({ clipId: target.id, x, y, snapX, snapY });
+    } else if (d.mode === 'scale') {
+      const ratio = Math.hypot(e.clientX - d.cx, e.clientY - d.cy) / d.dist0;
+      // Text grows by its font size (what the Size field shows); video grows by its scale.
+      setLive(target.kind === 'text' ? { clipId: target.id, size: Math.min(0.5, Math.max(0.01, d.size0 * ratio)) } : { clipId: target.id, scale: Math.min(8, Math.max(0.05, d.s0 * ratio)) });
+    } else {
+      let r = d.r0 + ((Math.atan2(e.clientY - d.cy, e.clientX - d.cx) - d.ang0) * 180) / Math.PI;
+      r = ((((r + 180) % 360) + 360) % 360) - 180;
+      if (!e.altKey) { const near = Math.round(r / 45) * 45; if (Math.abs(r - near) <= 4) r = near; } // lock to 0, 45, 90...
+      setLive({ clipId: target.id, rotation: Math.round(r * 10) / 10 });
+    }
+  };
+  const release = () => {
+    const l = live;
+    drag.current = null;
+    setLive(null);
+    if (!l || !target) return;
+    const transform = {
+      ...(l.x !== undefined && l.x !== target.transform.x && { x: l.x }),
+      ...(l.y !== undefined && l.y !== target.transform.y && { y: l.y }),
+      ...(l.scale !== undefined && { scale: l.scale }),
+      ...(l.rotation !== undefined && l.rotation !== target.transform.rotation && { rotation: l.rotation }),
+    };
+    const patch = {
+      ...(Object.keys(transform).length && { transform }),
+      ...(l.size !== undefined && { style: { size: l.size } }),
+    };
+    if (Object.keys(patch).length) updateClip(l.clipId, patch);
+  };
+
+  // The box, in percent of the picture so it follows any preview size.
+  const now = target ? { ...target.transform, ...(live ?? {}) } : null;
+  const size = target?.kind === 'text' ? textBox(target.text, { ...target.style, size: live?.size ?? target.style.size }, ch) : { w: cw, h: ch };
+  const box = now ? { cx: (0.5 + (now.x ?? 0)) * 100, cy: (0.5 + (now.y ?? 0)) * 100, w: ((size.w * (now.scale ?? 1)) / cw) * 100, h: ((size.h * (now.scale ?? 1)) / ch) * 100 } : null;
+  const outside = !!now && (Math.abs(now.x ?? 0) > 0.5 || Math.abs(now.y ?? 0) > 0.5);
 
   // Rendering is coalesced: while one frame is being fetched, newer requests only mark "dirty" and
   // the latest state is rendered next. Playback and scrubbing therefore skip frames instead of queueing them.
@@ -109,38 +187,40 @@ export function Preview({ className = '' }: { className?: string }) {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col items-center px-3">
-        <div
-          ref={stage}
-          className={`relative min-h-0 max-w-full flex-1 touch-none ${target ? 'cursor-grab active:cursor-grabbing' : ''}`}
-          style={{ aspectRatio: `${width} / ${height}` }}
-          onPointerDown={(e) => {
-            if (!target || e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { px: e.clientX, py: e.clientY, x0: target.transform.x, y0: target.transform.y };
-          }}
-          onPointerMove={(e) => {
-            const d = drag.current;
-            const rect = stage.current?.getBoundingClientRect();
-            if (!d || !target || !rect) return;
-            let x = d.x0 + (e.clientX - d.px) / rect.width;
-            let y = d.y0 + (e.clientY - d.py) / rect.height;
-            const snapX = !e.altKey && Math.abs(x * rect.width) <= SNAP_PX; // Alt turns snapping off
-            const snapY = !e.altKey && Math.abs(y * rect.height) <= SNAP_PX;
-            if (snapX) x = 0;
-            if (snapY) y = 0;
-            setLive({ clipId: target.id, x, y, snapX, snapY });
-          }}
-          onPointerUp={() => {
-            const l = live;
-            drag.current = null;
-            setLive(null);
-            if (l && target && (l.x !== target.transform.x || l.y !== target.transform.y)) updateClip(l.clipId, { transform: { x: l.x, y: l.y } });
-          }}
-          onPointerCancel={() => { drag.current = null; setLive(null); }}
-        >
+        <div ref={stage} className="relative min-h-0 max-w-full flex-1 shadow-[0_0_0_1px_rgb(255_255_255/0.12)]" style={{ aspectRatio: `${width} / ${height}` }}>
           <canvas ref={canvas} id="preview-canvas" width={cw} height={ch} className="size-full bg-black" />
-          {live?.snapX && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-y-0 start-1/2 w-px" />}
-          {live?.snapY && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-x-0 top-1/2 h-px" />}
+          {live?.snapX && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-y-0 start-1/2 z-10 w-px" />}
+          {live?.snapY && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px" />}
+          {box && (
+            <div
+              onPointerDown={begin('move')}
+              onPointerMove={move}
+              onPointerUp={release}
+              onPointerCancel={() => { drag.current = null; setLive(null); }}
+              onDoubleClick={() => updateClip(target!.id, { transform: { x: 0, y: 0 } })}
+              data-tip={T.centerBox}
+              className="absolute z-10 cursor-grab touch-none active:cursor-grabbing"
+              style={{ left: `${box.cx}%`, top: `${box.cy}%`, width: `${box.w}%`, height: `${box.h}%`, transform: `translate(-50%, -50%) rotate(${now?.rotation ?? 0}deg)` }}
+            >
+              <span aria-hidden className="pointer-events-none absolute inset-0 shadow-[inset_0_0_0_1.5px_var(--color-cyan)]" />
+              {[['-top-1.5 -left-1.5', 'nwse'], ['-top-1.5 -right-1.5', 'nesw'], ['-bottom-1.5 -left-1.5', 'nesw'], ['-bottom-1.5 -right-1.5', 'nwse']].map(([pos, dir]) => (
+                <span key={pos} data-tip={T.resizeBox} onPointerDown={begin('scale')} className={`border-cyan absolute size-3 rounded-[3px] border-2 bg-white ${pos} ${dir === 'nwse' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}`} />
+              ))}
+              <span aria-hidden className="pointer-events-none absolute -top-6 left-1/2 h-6 w-px -translate-x-1/2 bg-cyan" />
+              <span data-tip={T.rotateBox} onPointerDown={begin('rotate')} className="border-cyan absolute -top-8 left-1/2 size-3.5 -translate-x-1/2 cursor-crosshair rounded-full border-2 bg-white" />
+            </div>
+          )}
+          {outside && now && (
+            <button
+              type="button"
+              onClick={() => updateClip(target!.id, { transform: { x: 0, y: 0 } })}
+              data-tip={T.centerBox}
+              className="bg-cyan text-on-cyan absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap"
+              style={{ left: `${Math.min(88, Math.max(12, box!.cx))}%`, top: `${Math.min(94, Math.max(6, box!.cy))}%` }}
+            >
+              {T.outsideFrame}
+            </button>
+          )}
           {over && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 p-6 text-center text-sm">{T.dropToAdd}</div>
           )}
@@ -151,7 +231,11 @@ export function Preview({ className = '' }: { className?: string }) {
       </div>
 
       <div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3">
-        <div className="justify-self-start"><TimeField playhead={playhead} disabled={duration === 0} /></div>
+        <div dir="ltr" className="flex items-center gap-1 justify-self-end pe-2 font-mono text-xs tabular-nums">
+          <TimeField playhead={playhead} disabled={duration === 0} />
+          <span className="text-fg-subtle">/</span>
+          <bdi className="text-fg-subtle">{formatTime(duration)}</bdi>
+        </div>
         {/* Transport stays left-to-right in every language; the spacer keeps Play centred against Repeat */}
         <div dir="ltr" className="flex items-center gap-1">
           <span aria-hidden className="size-8" />
@@ -179,7 +263,22 @@ export function Preview({ className = '' }: { className?: string }) {
             <RepeatIcon size={16} />
           </button>
         </div>
-        <span className="text-fg-subtle justify-self-end font-mono text-xs tabular-nums"><bdi>{formatTime(duration)}</bdi></span>
+        <div dir="ltr" className="flex items-center gap-1 justify-self-start ps-2">
+          <button type="button" onClick={toggleMuteAll} aria-pressed={muteAll} aria-label={muteAll ? T.unmuteAll : T.muteAll} data-tip={muteAll ? T.unmuteAll : T.muteAll} className={iconBtn}>
+            {muteAll || volume === 0 ? <SpeakerOffIcon size={16} /> : <SpeakerIcon size={16} />}
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={muteAll ? 0 : volume}
+            aria-label={T.volume}
+            onChange={(e) => setVolume(parseFloat(e.target.value))}
+            style={{ '--p': `${(muteAll ? 0 : volume) * 100}%` } as React.CSSProperties}
+            className="w-20"
+          />
+        </div>
       </div>
     </section>
   );

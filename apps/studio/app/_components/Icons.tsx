@@ -10,6 +10,7 @@ export const TrashIcon = icon(<><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path
 export const PlusIcon = icon(<><path d="M12 5v14M5 12h14" /></>);
 export const MinusIcon = icon(<><path d="M5 12h14" /></>);
 export const UploadIcon = icon(<><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" /></>);
+export const FolderIcon = icon(<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />);
 export const FilmIcon = icon(<><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4" /></>);
 
 const filled = { viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true } as const;

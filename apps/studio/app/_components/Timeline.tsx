@@ -97,7 +97,7 @@ const KIND_BG = {
   effect: 'bg-track-effect/40',
 } as const;
 
-export function Timeline({ className = '' }: { className?: string }) {
+export function Timeline({ className = '', onPick }: { className?: string; onPick?: () => void }) {
   const project = useStudio(selectProject);
   const selection = useStudio((s) => s.selection);
   const pps = useStudio((s) => s.pxPerSecond);
@@ -208,6 +208,7 @@ export function Timeline({ className = '' }: { className?: string }) {
   const selectClip = (id: Id, mode: 'replace' | 'toggle' | 'keep') => {
     if (mode === 'toggle') select(id, true);
     else if (mode === 'replace' || !useStudio.getState().selection.includes(id)) select(id); // 'keep': a right-click inside a selection leaves it whole
+    if (mode !== 'keep') onPick?.(); // picking a clip opens its Nodes
   };
   const openClipMenu = (clip: Clip, x: number, y: number, atUs: number) => {
     const { playhead, seek: go, openMenu } = useStudio.getState();

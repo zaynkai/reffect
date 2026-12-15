@@ -25,9 +25,9 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-1 ps-3 pe-1.5">
+      <div className="flex h-10 shrink-0 items-center ps-3 pe-1.5">
         <h2 className={sectionLabel}>{T.media}</h2>
-        <button type="button" onClick={onImport} disabled={busy} aria-label={T.addMedia} data-tip={T.addMedia} className={iconBtn}><PlusIcon size={16} /></button>
+        <button type="button" onClick={onImport} disabled={busy} aria-label={T.addMedia} data-tip={T.addMedia} className={`${iconBtn} ms-auto`}><PlusIcon size={16} /></button>
       </div>
       <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 pb-1.5">
         {media.length === 0 && (
@@ -54,7 +54,7 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
               }}
             >
               <button type="button"
-              onClick={() => add(m.id)} data-tip={m.name} className="hover:bg-raised flex w-full items-center gap-2.5 rounded-sm p-1.5 text-start transition-shadow duration-200 ease-standard active:cursor-grabbing">
+              onDoubleClick={() => add(m.id)} onKeyDown={(e) => { if (e.key === 'Enter') add(m.id); }} data-tip={m.name} className="hover:bg-raised flex w-full items-center gap-2.5 rounded-sm p-1.5 text-start transition-shadow duration-200 ease-standard active:cursor-grabbing">
                 <span className="bg-canvas relative h-12 w-9 shrink-0 overflow-hidden rounded-sm">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {first ? <img src={first.url} alt="" className="size-full object-cover" /> : m.kind === 'audio' ? <span className="text-fg-subtle flex size-full items-center justify-center"><MusicIcon size={16} /></span> : null}

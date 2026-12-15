@@ -36,3 +36,10 @@ export const ImageIcon = icon(<><rect x="3" y="3" width="18" height="18" rx="3" 
 export const MusicIcon = icon(<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>);
 export const FileIcon = icon(<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></>);
 export const CheckIcon = icon(<path d="m5 12 5 5L20 7" />);
+export const XIcon = icon(<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>);
+export const AlignStartIcon = icon(<><path d="M4 6h16" /><path d="M4 12h10" /><path d="M4 18h13" /></>);
+export const AlignCenterIcon = icon(<><path d="M4 6h16" /><path d="M7 12h10" /><path d="M5.5 18h13" /></>);
+export const AlignEndIcon = icon(<><path d="M4 6h16" /><path d="M10 12h10" /><path d="M7 18h13" /></>);
+export const DownloadIcon = icon(<><path d="M12 3v12" /><path d="m7 11 5 5 5-5" /><path d="M5 21h14" /></>);
+export const SpeakerIcon = icon(<><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7" /><path d="M18.5 5.5a9 9 0 0 1 0 13" /></>);
+export const SpeakerOffIcon = icon(<><path d="M11 5 6 9H3v6h3l5 4z" /><path d="m16 9 5 6" /><path d="m21 9-5 6" /></>);

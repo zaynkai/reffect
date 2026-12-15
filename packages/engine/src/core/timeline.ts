@@ -50,3 +50,41 @@ export function planFrame(p: Project, t: Us): FramePlan {
   }
   return { time: t, width: p.settings.width, height: p.settings.height, layers };
 }
+
+/** One stretch of sound to play: where it sits on the timeline, where it comes from in the media, and how loud. */
+export interface AudioSegment {
+  clipId: Id;
+  mediaId: Id;
+  start: Us;
+  duration: Us;
+  /** Time inside the source media at `start`. */
+  sourceStart: Us;
+  speed: number;
+  /** Final volume, 0 and up: the clip's volume, or 0 when it is muted. */
+  gain: number;
+  fadeIn: Us;
+  fadeOut: Us;
+}
+
+/**
+ * Everything that makes sound, as data, sorted by start. The live player and the exporter both
+ * schedule this same list. Video clips count when their media has an audio track; a muted track
+ * or clip, and a clip at zero volume, make none.
+ */
+export function planAudio(p: Project): AudioSegment[] {
+  const out: AudioSegment[] = [];
+  for (const track of p.tracks) {
+    if (track.muted) continue;
+    for (const c of track.clips) {
+      if (c.kind !== 'video' && c.kind !== 'audio') continue;
+      const media = p.media[c.mediaId];
+      if (!media || !media.hasAudio || media.kind === 'image') continue;
+      const gain = c.muted ? 0 : c.volume;
+      if (!(gain > 0)) continue;
+      const fadeIn = Math.min(c.fadeIn ?? 0, c.duration);
+      const fadeOut = Math.min(c.fadeOut ?? 0, c.duration - fadeIn);
+      out.push({ clipId: c.id, mediaId: c.mediaId, start: c.start, duration: c.duration, sourceStart: c.sourceStart, speed: c.speed, gain, fadeIn, fadeOut });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}

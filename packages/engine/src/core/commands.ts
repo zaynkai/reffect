@@ -1,6 +1,6 @@
 import { fail, ok, type Result } from './errors';
 import type {
-  ChromaKey, Clip, EffectName, Id, MediaRef, Project, Settings, TextStyle, Track, TrackKind, Transform,
+  ChromaKey, Clip, TrackColor, EffectName, Id, MediaRef, Project, Settings, TextStyle, Track, TrackKind, Transform,
 } from './types';
 import type { Us } from './time';
 
@@ -14,6 +14,9 @@ export interface ClipPatch {
   intensity?: number;
   /** null removes the key. */
   chroma?: ChromaKey | null;
+  muted?: boolean;
+  fadeIn?: Us;
+  fadeOut?: Us;
 }
 
 /**
@@ -28,6 +31,10 @@ export type Command =
   | { type: 'addTrack'; trackId: Id; kind: TrackKind; index?: number }
   | { type: 'removeTrack'; trackId: Id }
   | { type: 'renameTrack'; trackId: Id; name: string }
+  | { type: 'setTrackColor'; trackId: Id; color: TrackColor | null }
+  | { type: 'setTrackMuted'; trackId: Id; muted: boolean }
+  /** Layer order: index 0 is the bottom layer, the last index is drawn on top. */
+  | { type: 'moveTrack'; trackId: Id; index: number }
   | { type: 'addClip'; trackId: Id; clip: Clip }
   | { type: 'removeClip'; clipId: Id }
   | { type: 'moveClip'; clipId: Id; start: Us; trackId?: Id }
@@ -93,6 +100,8 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
     case 'setSettings': {
       const s = { ...p.settings, ...cmd.settings };
       if (!(s.width > 0 && s.height > 0 && s.fps > 0)) return fail('invalid-argument', 'width, height and fps must be > 0');
+      if (!Number.isInteger(s.width) || !Number.isInteger(s.height) || s.width > 7680 || s.height > 7680) return fail('invalid-argument', 'width and height must be whole pixels, at most 7680');
+      if (s.fps > 120) return fail('invalid-argument', 'fps must be at most 120');
       return ok({ ...p, settings: s });
     }
 
@@ -130,6 +139,29 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       if (name.length > 40) return fail('invalid-argument', 'a track name is at most 40 characters');
       const { name: _previous, ...rest } = p.tracks[i]!;
       return ok(withTrack(p, i, name ? { ...rest, name } : rest)); // an empty name goes back to the default
+    }
+
+    case 'setTrackColor': {
+      const i = p.tracks.findIndex((t) => t.id === cmd.trackId);
+      if (i < 0) return fail('not-found', `track "${cmd.trackId}" not found`);
+      if (cmd.color !== null && !['cyan', 'amber', 'crimson'].includes(cmd.color)) return fail('invalid-argument', 'unknown track colour');
+      const { color: _previous, ...rest } = p.tracks[i]!;
+      return ok(withTrack(p, i, cmd.color ? { ...rest, color: cmd.color } : rest));
+    }
+
+    case 'setTrackMuted': {
+      const i = p.tracks.findIndex((t) => t.id === cmd.trackId);
+      if (i < 0) return fail('not-found', `track "${cmd.trackId}" not found`);
+      return ok(withTrack(p, i, { ...p.tracks[i]!, muted: cmd.muted }));
+    }
+
+    case 'moveTrack': {
+      const from = p.tracks.findIndex((t) => t.id === cmd.trackId);
+      if (from < 0) return fail('not-found', `track "${cmd.trackId}" not found`);
+      const tracks = p.tracks.slice();
+      const [moved] = tracks.splice(from, 1);
+      tracks.splice(Math.min(Math.max(cmd.index, 0), tracks.length), 0, moved!);
+      return ok({ ...p, tracks });
     }
 
     case 'addClip': {
@@ -198,6 +230,8 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       if (!isInt(cmd.at) || cmd.at <= c.start || cmd.at >= end(c)) return fail('invalid-argument', 'the split point must be inside the clip');
       const left = { ...c, duration: cmd.at - c.start } as Clip;
       const right = { ...c, id: cmd.newClipId, start: cmd.at, duration: end(c) - cmd.at } as Clip;
+      // A cut is not a fade: the first half keeps its fade-in, the second its fade-out, and the new edges are clean.
+      if (hasMedia(c)) { delete (left as { fadeOut?: Us }).fadeOut; delete (right as { fadeIn?: Us }).fadeIn; }
       if (hasMedia(c)) (right as typeof c).sourceStart = Math.round(c.sourceStart + (cmd.at - c.start) * c.speed);
       return ok(withTrack(p, f.trackIndex, { ...f.track, clips: sorted(f.track.clips.flatMap((x) => (x.id === c.id ? [left, right] : [x]))) }));
     }
@@ -206,7 +240,7 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       const f = locate(p, cmd.clipId);
       if (!f) return fail('not-found', `clip "${cmd.clipId}" not found`);
       const c = f.clip;
-      const { speed, volume, transform, text, style, effect, intensity, chroma } = cmd.patch;
+      const { speed, volume, transform, text, style, effect, intensity, chroma, muted, fadeIn, fadeOut } = cmd.patch;
       let next: Clip = c;
       const bad = (what: string) => fail('invalid-argument', `${what} does not apply to a ${c.kind} clip`);
       if (speed !== undefined) {
@@ -231,9 +265,33 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
         }
         next = { ...next, chroma } as Clip;
       }
+      if (muted !== undefined) {
+        if (c.kind !== 'video' && c.kind !== 'audio') return bad('muted');
+        next = { ...next, muted } as Clip;
+      }
+      if (fadeIn !== undefined || fadeOut !== undefined) {
+        if (c.kind !== 'video' && c.kind !== 'audio') return bad('fade');
+        const fi = fadeIn ?? c.fadeIn ?? 0;
+        const fo = fadeOut ?? c.fadeOut ?? 0;
+        if (!isInt(fi) || !isInt(fo) || fi < 0 || fo < 0) return fail('invalid-argument', 'a fade must be a whole, non-negative length');
+        if (fi + fo > c.duration) return fail('invalid-argument', 'the two fades are longer than the clip');
+        next = { ...next, fadeIn: fi, fadeOut: fo } as Clip;
+      }
       if (text !== undefined) { if (c.kind !== 'text') return bad('text'); next = { ...next, text } as Clip; }
       if (style !== undefined) {
         if (c.kind !== 'text') return bad('style');
+        const hex = (v: string) => /^#[0-9a-fA-F]{6}$/.test(v);
+        if (style.size !== undefined && !(style.size > 0 && style.size <= 1)) return fail('invalid-argument', 'text size must be within 0..1 of the frame height');
+        if (style.weight !== undefined && !(style.weight >= 100 && style.weight <= 900)) return fail('invalid-argument', 'font weight must be 100..900');
+        if (style.shadow) {
+          const sh = style.shadow;
+          if (!hex(sh.color)) return fail('invalid-argument', 'shadow color must be #RRGGBB');
+          if (!(sh.opacity >= 0 && sh.opacity <= 1) || !(sh.blur >= 0 && sh.blur <= 0.2) || Math.abs(sh.x) > 0.2 || Math.abs(sh.y) > 0.2) return fail('invalid-argument', 'shadow values are out of range');
+        }
+        if (style.stroke) {
+          if (!hex(style.stroke.color)) return fail('invalid-argument', 'outline color must be #RRGGBB');
+          if (!(style.stroke.width >= 0 && style.stroke.width <= 0.1)) return fail('invalid-argument', 'outline width is out of range');
+        }
         next = { ...next, style: { ...(next as { style: TextStyle }).style, ...style } } as Clip;
       }
       if (effect !== undefined) { if (c.kind !== 'effect') return bad('effect'); next = { ...next, effect } as Clip; }

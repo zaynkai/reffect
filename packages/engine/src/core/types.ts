@@ -22,6 +22,11 @@ export interface TextStyle {
   color: string;
   align: 'start' | 'center' | 'end';
   background: string | null;
+  italic?: boolean;
+  /** Offsets and blur are fractions of the frame height, like `size`. Absent or null: no shadow. */
+  shadow?: { color: string; opacity: number; blur: number; x: number; y: number } | null;
+  /** Width is a fraction of the frame height. Absent or null: no outline. */
+  stroke?: { color: string; width: number } | null;
 }
 
 /** Makes one colour transparent (a green or blue screen). All three are 0..1 except the colour. */
@@ -55,6 +60,11 @@ export interface VideoClip extends ClipBase {
   transform: Transform;
   /** Absent or null: the picture is used as it is. */
   chroma?: ChromaKey | null;
+  /** Silenced without forgetting the volume, so un-muting brings it back. */
+  muted?: boolean;
+  /** The volume rises over this long at the start, and falls over this long at the end. */
+  fadeIn?: Us;
+  fadeOut?: Us;
 }
 
 export interface AudioClip extends ClipBase {
@@ -63,6 +73,11 @@ export interface AudioClip extends ClipBase {
   sourceStart: Us;
   speed: number;
   volume: number;
+  /** Silenced without forgetting the volume, so un-muting brings it back. */
+  muted?: boolean;
+  /** The volume rises over this long at the start, and falls over this long at the end. */
+  fadeIn?: Us;
+  fadeOut?: Us;
 }
 
 export interface TextClip extends ClipBase {
@@ -82,9 +97,13 @@ export interface EffectClip extends ClipBase {
 export type Clip = VideoClip | AudioClip | TextClip | EffectClip;
 export type TrackKind = Clip['kind'];
 
+/** The three colours of the logo; a track tints its clips with one. */
+export type TrackColor = 'cyan' | 'amber' | 'crimson';
+
 export interface Track {
   id: Id;
   kind: TrackKind;
+  color?: TrackColor;
   /** What the person called it. Absent: the studio shows a default such as "Video 1". */
   name?: string;
   /** Sorted by start, never overlapping. */

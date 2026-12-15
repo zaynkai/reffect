@@ -6,6 +6,6 @@ export { createProject } from './core/project';
 export { applyCommand, type Command, type ClipPatch } from './core/commands';
 export { createHistory, commit, commitAll, undo, redo, canUndo, canRedo, type History } from './core/history';
 export { findClip, type ClipLocation } from './core/queries';
-export { planFrame, projectDuration, clipEnd, type FramePlan, type Layer } from './core/timeline';
+export { planFrame, planAudio, projectDuration, clipEnd, type FramePlan, type Layer, type AudioSegment } from './core/timeline';
 export { validateProject, type Issue } from './core/validate';
 export { migrateProject, runMigrations, MIGRATIONS, type Migrations } from './core/migrate';

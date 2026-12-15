@@ -1,11 +1,14 @@
 'use client';
 
 import { findClip, type ChromaKey, type Clip, type EffectName, type Id } from '@reffect/engine';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import { DEFAULT_FONT, FONTS } from '../_lib/fonts';
 import { formatTime } from '../_lib/render';
 import { T } from '../_lib/strings';
 import { selectProject, useStudio, type ClipPatch } from '../_state/studio';
-import { FilmIcon, SparklesIcon, TextIcon, UploadIcon } from './Icons';
+import { ColorField } from './ColorPicker';
+import { AlignCenterIcon, AlignEndIcon, AlignStartIcon, FilmIcon, SparklesIcon, SpeakerIcon, TextIcon, UploadIcon } from './Icons';
+import { Switch } from './Switch';
 import { sectionLabel } from './ui';
 
 const EFFECTS: EffectName[] = ['zoom-in', 'rgb-split', 'shake', 'flash', 'fade'];
@@ -66,7 +69,8 @@ function NumberField(props: { label: string; value: number; min: number; max: nu
           onPointerUp={() => { if (drag !== null) { onCommit(drag); setDrag(null); } }}
           onKeyUp={() => { if (drag !== null) { onCommit(drag); setDrag(null); } }}
           onBlur={() => setDrag(null)}
-          className="w-full accent-[var(--color-cyan)]"
+          style={{ '--p': `${((shown - min) / (max - min)) * 100}%` } as React.CSSProperties}
+          className="w-full"
         />
       )}
     </div>
@@ -90,56 +94,43 @@ function TextAreaField({ label, value, onCommit }: { label: string; value: strin
   );
 }
 
-function ColorField({ label, value, onCommit }: { label: string; value: string; onCommit(v: string): void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const el = useRef<HTMLInputElement>(null);
-  // The native "change" fires once the picker closes, so a colour is one undo step, not hundreds.
-  useEffect(() => {
-    const node = el.current;
-    if (!node) return;
-    const done = () => { onCommit(node.value.toUpperCase()); setDraft(null); };
-    node.addEventListener('change', done);
-    return () => node.removeEventListener('change', done);
-  });
+function SelectField({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange(v: string): void }) {
   return (
     <label className="flex items-center justify-between gap-3 text-xs">
       <span className="text-fg-muted">{label}</span>
-      <input ref={el} type="color" value={(draft ?? value).slice(0, 7)} onChange={(e) => setDraft(e.target.value)} className="bg-canvas h-8 w-24 rounded-md p-1" />
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="bg-canvas text-fg h-8 w-32 rounded-md px-2 outline-none focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
     </label>
   );
 }
 
+/** A heading with a switch; what it controls is shown only while it is on. */
+function Toggle({ label, on, onChange, children }: { label: string; on: boolean; onChange(v: boolean): void; children?: ReactNode }) {
+  return (
+    <div className="border-line flex flex-col gap-3 border-t pt-3">
+      <div className="flex items-center justify-between gap-3 text-xs font-medium">
+        {label}
+        <Switch checked={on} onChange={onChange} label={label} />
+      </div>
+      {on && children}
+    </div>
+  );
+}
+
+const SHADOW = { color: '#000000', opacity: 0.6, blur: 0.008, x: 0.003, y: 0.003 };
+const STROKE = { color: '#000000', width: 0.004 };
 const DEFAULT_KEY: ChromaKey = { color: '#00FF00', similarity: 0.4, smoothness: 0.1 };
 
 /** Background removal for a green or blue screen: a switch, the colour to remove, and how forgiving to be. */
 function ChromaFields({ chroma, onChange }: { chroma: ChromaKey | null | undefined; onChange(v: ChromaKey | null): void }) {
-  const on = !!chroma;
   const key = chroma ?? DEFAULT_KEY;
-  const canPick = typeof window !== 'undefined' && 'EyeDropper' in window;
-  const pick = async () => {
-    try {
-      const EyeDropper = (window as unknown as { EyeDropper: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper;
-      const { sRGBHex } = await new EyeDropper().open();
-      onChange({ ...key, color: sRGBHex.toUpperCase() });
-    } catch { /* cancelled with Esc */ }
-  };
   return (
-    <div className="border-line flex flex-col gap-3 border-t pt-3">
-      <label className="flex items-center justify-between gap-3 text-xs font-medium">
-        {T.chromaTitle}
-        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked ? DEFAULT_KEY : null)} className="size-4 accent-[var(--color-cyan)]" />
-      </label>
-      {on && (
-        <>
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1"><ColorField label={T.fieldKeyColor} value={key.color} onCommit={(v) => onChange({ ...key, color: v })} /></div>
-            {canPick && <button type="button" data-tip={T.pickColor} aria-label={T.pickColor} onClick={pick} className="bg-canvas text-fg-muted hover:text-fg h-8 shrink-0 rounded-md px-2 text-[11px] outline-2 outline-transparent focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">{T.pickColor}</button>}
-          </div>
-          <NumberField label={T.fieldSimilarity} value={key.similarity * 100} min={0} max={100} unit="%" slider onCommit={(v) => onChange({ ...key, similarity: v / 100 })} />
-          <NumberField label={T.fieldSmoothness} value={key.smoothness * 100} min={0} max={100} unit="%" slider onCommit={(v) => onChange({ ...key, smoothness: v / 100 })} />
-        </>
-      )}
-    </div>
+    <Toggle label={T.chromaTitle} on={!!chroma} onChange={(v) => onChange(v ? DEFAULT_KEY : null)}>
+      <ColorField label={T.fieldKeyColor} value={key.color} onCommit={(v) => onChange({ ...key, color: v })} />
+      <NumberField label={T.fieldSimilarity} value={key.similarity * 100} min={0} max={100} unit="%" slider onCommit={(v) => onChange({ ...key, similarity: v / 100 })} />
+      <NumberField label={T.fieldSmoothness} value={key.smoothness * 100} min={0} max={100} unit="%" slider onCommit={(v) => onChange({ ...key, smoothness: v / 100 })} />
+    </Toggle>
   );
 }
 
@@ -180,6 +171,7 @@ export function NodesPanel() {
   const selection = useStudio((s) => s.selection);
   const select = useStudio((s) => s.select);
   const update = useStudio((s) => s.updateClip);
+  const extract = useStudio((s) => s.extractAudio);
   const edit = (id: Id) => (patch: ClipPatch) => update(id, patch);
 
   const header = (
@@ -205,15 +197,93 @@ export function NodesPanel() {
 
   const labelOf = (c: Clip) => (c.kind === 'text' ? c.text : c.kind === 'effect' ? c.effect : project.media[c.mediaId]?.name ?? '');
 
-  const transformFields = (t: { x: number; y: number; scale: number; rotation: number; opacity: number }) => (
+  // Sizes are shown in pixels of the project's canvas; the project stores fractions so it survives a change of canvas size.
+  const transformFields = (t: { x: number; y: number; scale: number; rotation: number; opacity: number }, withSize: boolean) => (
     <>
-      <NumberField label={T.fieldScale} value={t.scale * 100} min={10} max={400} unit="%" slider onCommit={(v) => patch({ transform: { scale: v / 100 } })} />
-      <NumberField label={T.fieldX} value={t.x * 100} min={-100} max={100} unit="%" slider onCommit={(v) => patch({ transform: { x: v / 100 } })} />
-      <NumberField label={T.fieldY} value={t.y * 100} min={-100} max={100} unit="%" slider onCommit={(v) => patch({ transform: { y: v / 100 } })} />
+      {withSize && (
+        <>
+          <NumberField label={T.fieldWidth} value={t.scale * width} min={width * 0.1} max={width * 4} unit="px" slider onCommit={(v) => patch({ transform: { scale: v / width } })} />
+          <ReadOut label={T.fieldHeight} value={`${Math.round(t.scale * height)} px`} />
+        </>
+      )}
+      <NumberField label={T.fieldX} value={t.x * width} min={-width} max={width} unit="px" slider onCommit={(v) => patch({ transform: { x: v / width } })} />
+      <NumberField label={T.fieldY} value={t.y * height} min={-height} max={height} unit="px" slider onCommit={(v) => patch({ transform: { y: v / height } })} />
       <NumberField label={T.fieldRotation} value={t.rotation} min={-180} max={180} unit="°" slider onCommit={(v) => patch({ transform: { rotation: v } })} />
       <NumberField label={T.fieldOpacity} value={t.opacity * 100} min={0} max={100} unit="%" slider onCommit={(v) => patch({ transform: { opacity: v / 100 } })} />
     </>
   );
+
+  /** Sound controls for a clip that can have sound: mute, volume, fades, and pulling the sound out onto its own track. */
+  const audioFields = (c: Extract<Clip, { kind: 'video' | 'audio' }>) => {
+    if (!media?.hasAudio) return c.kind === 'video' ? <div className="border-line text-fg-subtle border-t pt-3 text-xs">{T.noAudioInClip}</div> : null;
+    const maxFade = (other: number | undefined) => Math.max(0, (c.duration - (other ?? 0)) / 1e6);
+    return (
+      <div className="border-line flex flex-col gap-3 border-t pt-3">
+        <div className="text-xs font-medium">{T.audioTitle}</div>
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-fg-muted">{T.fieldMuted}</span>
+          <Switch checked={!!c.muted} onChange={(v) => patch({ muted: v })} label={T.fieldMuted} />
+        </div>
+        <NumberField label={T.fieldVolume} value={c.volume * 100} min={0} max={200} unit="%" slider onCommit={(v) => patch({ volume: v / 100 })} />
+        <NumberField label={T.fieldFadeIn} value={(c.fadeIn ?? 0) / 1e6} min={0} max={maxFade(c.fadeOut)} step={0.1} digits={1} unit="s" slider onCommit={(v) => patch({ fadeIn: Math.round(v * 1e6) })} />
+        <NumberField label={T.fieldFadeOut} value={(c.fadeOut ?? 0) / 1e6} min={0} max={maxFade(c.fadeIn)} step={0.1} digits={1} unit="s" slider onCommit={(v) => patch({ fadeOut: Math.round(v * 1e6) })} />
+        {c.kind === 'video' && (
+          <button type="button" onClick={() => extract(c.id)} className="border-line-strong text-fg-muted hover:text-fg hover:bg-raised flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-dashed text-xs outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
+            <SpeakerIcon size={15} />
+            {T.extractAudio}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const textFields = (c: Extract<Clip, { kind: 'text' }>) => {
+    const st = c.style;
+    const setStyle = (style: NonNullable<ClipPatch['style']>) => patch({ style });
+    const fonts = FONTS.some((f) => f.stack === st.fontFamily) ? FONTS : [...FONTS, { label: st.fontFamily.split(',')[0]!.replace(/"/g, ''), stack: st.fontFamily }];
+    const weights = [400, 500, 700, 900];
+    const weightLabel = (w: number) => (w === 400 ? T.weightRegular : w === 500 ? T.weightMedium : w === 700 ? T.weightBold : w === 900 ? T.weightBlack : String(w));
+    const shadow = st.shadow ?? SHADOW;
+    const stroke = st.stroke ?? STROKE;
+    const aligns = [{ id: 'start', Icon: AlignStartIcon, label: T.alignStart }, { id: 'center', Icon: AlignCenterIcon, label: T.alignCenter }, { id: 'end', Icon: AlignEndIcon, label: T.alignEnd }] as const;
+    return (
+      <>
+        <TextAreaField label={T.fieldContent} value={c.text} onCommit={(v) => patch({ text: v })} />
+        <SelectField label={T.fieldFont} value={st.fontFamily || DEFAULT_FONT} options={fonts.map((f) => ({ value: f.stack, label: f.label }))} onChange={(v) => setStyle({ fontFamily: v })} />
+        <SelectField label={T.fieldWeight} value={String(st.weight)} options={(weights.includes(st.weight) ? weights : [...weights, st.weight]).map((w) => ({ value: String(w), label: weightLabel(w) }))} onChange={(v) => setStyle({ weight: Number(v) })} />
+        <NumberField label={T.fieldTextSize} value={st.size * height} min={8} max={height * 0.4} unit="px" slider onCommit={(v) => setStyle({ size: v / height })} />
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-fg-muted">{T.fieldAlign}</span>
+          <div dir="ltr" className="bg-canvas flex gap-0.5 rounded-md p-0.5">
+            {aligns.map(({ id, Icon, label }) => (
+              <button key={id} type="button" aria-label={label} aria-pressed={st.align === id} data-tip={label} onClick={() => setStyle({ align: id })} className={`inline-flex h-7 w-8 items-center justify-center rounded-[6px] outline-2 outline-transparent focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${st.align === id ? 'bg-raised text-fg' : 'text-fg-muted hover:text-fg'}`}>
+                <Icon size={15} />
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-fg-muted">{T.fieldItalic}</span>
+          <Switch checked={!!st.italic} onChange={(v) => setStyle({ italic: v })} label={T.fieldItalic} />
+        </div>
+        <ColorField label={T.fieldColor} value={st.color} onCommit={(v) => setStyle({ color: v })} />
+        <Toggle label={T.fieldBackground} on={!!st.background} onChange={(v) => setStyle({ background: v ? '#000000' : null })}>
+          <ColorField label={T.fieldColor} value={st.background ?? '#000000'} onCommit={(v) => setStyle({ background: v })} />
+        </Toggle>
+        <Toggle label={T.fieldOutline} on={!!st.stroke} onChange={(v) => setStyle({ stroke: v ? STROKE : null })}>
+          <ColorField label={T.fieldColor} value={stroke.color} onCommit={(v) => setStyle({ stroke: { ...stroke, color: v } })} />
+          <NumberField label={T.fieldThickness} value={stroke.width * height} min={0} max={height * 0.03} digits={1} unit="px" slider onCommit={(v) => setStyle({ stroke: { ...stroke, width: v / height } })} />
+        </Toggle>
+        <Toggle label={T.fieldShadow} on={!!st.shadow} onChange={(v) => setStyle({ shadow: v ? SHADOW : null })}>
+          <ColorField label={T.fieldColor} value={shadow.color} onCommit={(v) => setStyle({ shadow: { ...shadow, color: v } })} />
+          <NumberField label={T.fieldOpacity} value={shadow.opacity * 100} min={0} max={100} unit="%" slider onCommit={(v) => setStyle({ shadow: { ...shadow, opacity: v / 100 } })} />
+          <NumberField label={T.fieldBlur} value={shadow.blur * height} min={0} max={height * 0.05} digits={1} unit="px" slider onCommit={(v) => setStyle({ shadow: { ...shadow, blur: v / height } })} />
+          <NumberField label={T.fieldOffsetX} value={shadow.x * height} min={-height * 0.03} max={height * 0.03} digits={1} unit="px" slider onCommit={(v) => setStyle({ shadow: { ...shadow, x: v / height } })} />
+          <NumberField label={T.fieldOffsetY} value={shadow.y * height} min={-height * 0.03} max={height * 0.03} digits={1} unit="px" slider onCommit={(v) => setStyle({ shadow: { ...shadow, y: v / height } })} />
+        </Toggle>
+      </>
+    );
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -238,24 +308,22 @@ export function NodesPanel() {
           <ReadOut label={T.fieldDuration} value={formatTime(clip.duration)} />
           {clip.kind === 'video' && (
             <>
-              {transformFields(clip.transform)}
+              {transformFields(clip.transform, true)}
               <NumberField label={T.fieldSpeed} value={clip.speed} min={0.25} max={4} step={0.25} digits={2} unit="×" slider onCommit={(v) => patch({ speed: v })} />
-              <NumberField label={T.fieldVolume} value={clip.volume * 100} min={0} max={200} unit="%" slider onCommit={(v) => patch({ volume: v / 100 })} />
+              {audioFields(clip)}
               <ChromaFields chroma={clip.chroma} onChange={(v) => patch({ chroma: v })} />
             </>
           )}
           {clip.kind === 'audio' && (
             <>
               <NumberField label={T.fieldSpeed} value={clip.speed} min={0.25} max={4} step={0.25} digits={2} unit="×" slider onCommit={(v) => patch({ speed: v })} />
-              <NumberField label={T.fieldVolume} value={clip.volume * 100} min={0} max={200} unit="%" slider onCommit={(v) => patch({ volume: v / 100 })} />
+              {audioFields(clip)}
             </>
           )}
           {clip.kind === 'text' && (
             <>
-              <TextAreaField label={T.fieldContent} value={clip.text} onCommit={(v) => patch({ text: v })} />
-              <NumberField label={T.fieldTextSize} value={clip.style.size * 100} min={2} max={30} digits={1} unit="%" slider onCommit={(v) => patch({ style: { size: v / 100 } })} />
-              <ColorField label={T.fieldColor} value={clip.style.color} onCommit={(v) => patch({ style: { color: v } })} />
-              {transformFields(clip.transform)}
+              {textFields(clip)}
+              {transformFields(clip.transform, false)}
             </>
           )}
           {clip.kind === 'effect' && (

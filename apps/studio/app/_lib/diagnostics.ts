@@ -32,7 +32,7 @@ export interface CanvasMetrics {
 export interface DiagnosticsReport {
   generatedAt: string;
   app: { version: string };
-  environment: { os: string; browser: string; browserVersion: string; userAgent: string; language: string; hardwareConcurrency: number | null; deviceMemoryGb: number | null };
+  environment: { os: string; browser: string; browserVersion: string; userAgent: string; language: string; secureContext: boolean; hardwareConcurrency: number | null; deviceMemoryGb: number | null };
   renderer: { label: string; kind: RendererKind | null; fallbackReason: string | null };
   decoder: { label: string; mode: DecoderInfo['mode'] | null; codec: string | null; supported: boolean | null; reason: string | null; webCodecsAvailable: boolean; videoSources: number };
   canvas: (CanvasMetrics & { summary: string }) | null;
@@ -112,6 +112,7 @@ export async function collectDiagnostics(): Promise<DiagnosticsReport> {
       browserVersion: platform.browserVersion,
       userAgent: nav.userAgent,
       language: nav.language,
+      secureContext: window.isSecureContext, // false on http://192.168.x.x: no WebCodecs, clipboard or device list there
       hardwareConcurrency: nav.hardwareConcurrency || null,
       deviceMemoryGb: nav.deviceMemory ?? null,
     },

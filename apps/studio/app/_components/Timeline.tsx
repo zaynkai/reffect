@@ -4,6 +4,7 @@ import { projectDuration, snapToFrame, type Clip, type Id, type TrackColor } fro
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { formatTime } from '../_lib/render';
 import { PEAKS_PER_SECOND } from '../_lib/audio';
+import { newId } from '../_lib/id';
 import { T } from '../_lib/strings';
 import { selectProject, useStudio, type ThumbUrl } from '../_state/studio';
 import { FilmIcon, MagnetIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, SpeakerIcon, SpeakerOffIcon, TextIcon, SplitIcon, TrashIcon } from './Icons';
@@ -247,7 +248,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
   const moveClipTo = (clip: Clip, from: Id, start: number, target: string) => {
     if (target === from) { if (start !== clip.start) run({ type: 'moveClip', clipId: clip.id, start }); return; }
     if (target === 'new-top' || target === 'new-bottom') {
-      const trackId = crypto.randomUUID();
+      const trackId = newId();
       run([{ type: 'addTrack', trackId, kind: clip.kind, index: target === 'new-top' ? project.tracks.length : 0 }, { type: 'moveClip', clipId: clip.id, start, trackId }]);
       return;
     }
@@ -261,7 +262,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
     while (j >= 0 && j < project.tracks.length && project.tracks[j]!.kind !== clip.kind) j += step; // lanes of other kinds are skipped
     const lane = project.tracks[j];
     if (lane) { moveClipTo(clip, project.tracks[at]!.id, nearestFree(lane.clips, clip.start, clip.duration), lane.id); return; }
-    const trackId = crypto.randomUUID();
+    const trackId = newId();
     run([{ type: 'addTrack', trackId, kind: clip.kind, index: dir === 'up' ? at + 1 : at }, { type: 'moveClip', clipId: clip.id, start: clip.start, trackId }]);
   };
   const mediaDur = (c: Clip) => project.media[(c as { mediaId?: Id }).mediaId ?? '']?.durationUs;

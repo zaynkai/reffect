@@ -2,50 +2,48 @@
 
 import { T } from '../_lib/strings';
 import { useStudio } from '../_state/studio';
-import { FilmIcon, NodesIcon, SparklesIcon, TextIcon } from './Icons';
+import { FilmIcon, FolderIcon, NodesIcon, SparklesIcon, TextIcon } from './Icons';
 import { MediaPanel } from './MediaPanel';
 import { NodesPanel } from './NodesPanel';
 import { sectionCard, sectionLabel } from './ui';
 
 export type PanelId = 'media' | 'text' | 'effects' | 'nodes';
 
-const TABS: { id: PanelId; label: () => string; Icon: typeof FilmIcon }[] = [
-  { id: 'media', label: () => T.media, Icon: FilmIcon },
+const TABS: { id: PanelId; label: () => string; Icon: typeof FolderIcon }[] = [
+  { id: 'media', label: () => T.media, Icon: FolderIcon },
   { id: 'text', label: () => T.navText, Icon: TextIcon },
   { id: 'effects', label: () => T.navEffects, Icon: SparklesIcon },
   { id: 'nodes', label: () => T.navNodes, Icon: NodesIcon },
 ];
 
-/** The side card: an icon rail, a 1px stroke, and whichever panel the rail picked. */
+/** The side column: two separate cards, an icon rail and whichever panel the rail picked. */
 export function SidePanel({ panel, onPanel, onImport, className = '' }: { panel: PanelId; onPanel(id: PanelId): void; onImport(): void; className?: string }) {
   return (
-    <aside className={`${sectionCard} ${className}`}>
-      <div className="flex min-h-0 flex-1">
-        <nav role="tablist" aria-orientation="vertical" className="border-line flex w-14 shrink-0 flex-col items-center gap-1 border-e p-2">
-          {TABS.map(({ id, label, Icon }) => {
-            const on = id === panel;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                aria-label={label()}
-                data-tip={label()}
-                onClick={() => onPanel(id)}
-                className={`inline-flex size-10 items-center justify-center rounded-sm outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${on ? 'bg-raised text-fg' : 'text-fg-muted hover:text-fg hover:bg-raised'}`}
-              >
-                <Icon size={20} />
-              </button>
-            );
-          })}
-        </nav>
-        <div role="tabpanel" className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {panel === 'media' && <MediaPanel onImport={onImport} />}
-          {panel === 'text' && <TextPanel />}
-          {panel === 'effects' && <SoonPanel panel="effects" />}
-          {panel === 'nodes' && <NodesPanel />}
-        </div>
+    <aside className={`flex min-h-0 min-w-0 gap-2 ${className}`}>
+      <nav role="tablist" aria-orientation="vertical" className={`${sectionCard} w-14 shrink-0 items-center gap-1 p-2`}>
+        {TABS.map(({ id, label, Icon }) => {
+          const on = id === panel;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              aria-label={label()}
+              data-tip={label()}
+              onClick={() => onPanel(id)}
+              className={`inline-flex size-10 items-center justify-center rounded-sm outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${on ? 'bg-raised text-fg' : 'text-fg-muted hover:text-fg hover:bg-raised'}`}
+            >
+              <Icon size={20} />
+            </button>
+          );
+        })}
+      </nav>
+      <div role="tabpanel" className={`${sectionCard} flex-1`}>
+        {panel === 'media' && <MediaPanel onImport={onImport} />}
+        {panel === 'text' && <TextPanel />}
+        {panel === 'effects' && <SoonPanel panel="effects" />}
+        {panel === 'nodes' && <NodesPanel />}
       </div>
     </aside>
   );

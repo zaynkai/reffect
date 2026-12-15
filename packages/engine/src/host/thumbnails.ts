@@ -1,5 +1,6 @@
 import type { Us } from '../core/time';
 import { displaySize, type DemuxedVideo } from '../media';
+import type { PictureFrame } from './picture';
 import { decodeStream } from './stream';
 
 export interface Thumbnail {
@@ -36,13 +37,13 @@ export async function generateThumbnails(video: DemuxedVideo, options: Thumbnail
 
   const out: Thumbnail[] = [];
   let next = 0;
-  const emit = async (frame: VideoFrame, timeUs: Us) => {
+  const emit = async (frame: PictureFrame, timeUs: Us) => {
     drawUpright(ctx, frame, width, height, video.info.rotation);
     const blob = await canvas.convertToBlob({ type: options.type ?? 'image/jpeg', quality: options.quality ?? 0.7 });
     out.push({ timeUs, blob, width, height });
   };
 
-  let prev: VideoFrame | null = null;
+  let prev: PictureFrame | null = null;
   try {
     for await (const frame of decodeStream(video)) {
       if (options.signal?.aborted) { frame.close(); break; }
@@ -61,7 +62,7 @@ export async function generateThumbnails(video: DemuxedVideo, options: Thumbnail
 /** Draws a decoded frame filled into the canvas (cover), turned upright by `rotation` clockwise degrees. */
 export function drawUpright(
   ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
-  frame: VideoFrame,
+  frame: PictureFrame,
   width: number,
   height: number,
   rotation: 0 | 90 | 180 | 270,

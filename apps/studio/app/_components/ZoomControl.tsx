@@ -72,7 +72,7 @@ export function ZoomControl({ onFit }: { onFit: () => void }) {
           role="dialog"
           aria-label={T.zoom}
           style={{ left: pos.left, bottom: pos.bottom, width: MENU_W }}
-          className="bg-panel fixed z-50 flex flex-col gap-3 rounded-lg p-4 shadow-[0_12px_40px_rgb(0_0_0/0.7)]"
+          className="bg-panel fixed z-50 flex flex-col gap-3 rounded-sm p-4 shadow-[0_12px_40px_rgb(0_0_0/0.7)]"
         >
           <span className={sectionLabel}>{T.zoom}</span>
           <div className="flex items-center gap-3">

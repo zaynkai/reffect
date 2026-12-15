@@ -24,7 +24,7 @@ export function TopBar({ className = '', onImport, minimal = false }: { classNam
 
   if (minimal) {
     return (
-      <header className={`flex h-9 shrink-0 items-center gap-2 px-1 ${className}`}>
+      <header className={`flex h-9 shrink-0 items-center gap-2 px-2 ${className}`}>
         <Logo size={20} />
         <span className="ms-auto" />
         <SettingsButton />
@@ -35,7 +35,7 @@ export function TopBar({ className = '', onImport, minimal = false }: { classNam
 
   return (
     <>
-    <header className={`flex h-9 shrink-0 items-center gap-2 px-1 ${className}`}>
+    <header className={`flex h-9 shrink-0 items-center gap-2 px-2 ${className}`}>
       <Logo size={20} />
       <span className="text-fg-subtle hidden truncate text-xs sm:block">{name === DEFAULT_PROJECT_NAME ? T.untitled : name}</span>
       <div className="ms-auto flex items-center gap-1">

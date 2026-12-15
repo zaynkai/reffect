@@ -67,6 +67,8 @@
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
+  /* A range flips its thumb in RTL but the filled part (--p) always grows from the left: keep both left-to-right. */
+  direction: ltr;
   height: 16px;
   background: transparent;
   border-radius: 999px;

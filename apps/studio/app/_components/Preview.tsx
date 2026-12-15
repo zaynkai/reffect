@@ -1,7 +1,9 @@
 'use client';
 
 import { findClip, planFrame, projectDuration, type Project } from '@reffect/engine';
+import { acquireRenderer, type Renderer, type RendererKind } from '@reffect/engine/host';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { frameStats, reportRenderer } from '../_lib/diagnostics';
 import { formatTime, renderPlan, textBox } from '../_lib/render';
 import { T } from '../_lib/strings';
 import { selectProject, useStudio } from '../_state/studio';
@@ -11,6 +13,9 @@ import { iconBtn, MEDIA_MIME, sectionCard, sectionLabel } from './ui';
 const PREVIEW_WIDTH = 540;
 const FOCUS_WIDTH = 810; // a bigger picture when it fills the window
 const SNAP_PX = 8; // how close to the centre a drag has to get before it locks on
+// The compositor draws with Canvas 2D today. Add 'webgl2' / 'webgl1' here (in front) only together with a WebGL compositor:
+// the engine falls back down the chain by itself, but a WebGL context cannot be drawn on with 2D calls.
+const PREVIEW_RENDERERS: readonly RendererKind[] = ['2d'];
 
 export function Preview({ className = '' }: { className?: string }) {
   const project = useStudio(selectProject);
@@ -34,6 +39,7 @@ export function Preview({ className = '' }: { className?: string }) {
   const updateClip = useStudio((s) => s.updateClip);
   const [over, setOver] = useState(false); // a media item is hovering over the picture
   const canvas = useRef<HTMLCanvasElement>(null);
+  const renderer = useRef<Renderer | null>(null);
 
   const { width, height, fps } = project.settings;
   const cw = focus ? FOCUS_WIDTH : PREVIEW_WIDTH;
@@ -135,15 +141,26 @@ export function Preview({ className = '' }: { className?: string }) {
   const busy = useRef(false);
   const dirty = useRef(false);
   const render = useCallback(async () => {
-    if (busy.current) { dirty.current = true; return; }
+    if (busy.current) { if (dirty.current) frameStats.drop(); dirty.current = true; return; } // the request it replaces is never drawn
     busy.current = true;
     try {
       do {
         dirty.current = false;
-        const ctx = canvas.current?.getContext('2d');
-        if (!ctx) return;
+        const el = canvas.current;
+        if (!el) return;
+        if (!renderer.current || renderer.current.canvas !== el) {
+          renderer.current?.dispose();
+          renderer.current = acquireRenderer(el, { prefer: PREVIEW_RENDERERS });
+          reportRenderer(renderer.current.state);
+        }
+        if (renderer.current.kind !== '2d') return;
+        const ctx = renderer.current.context as CanvasRenderingContext2D;
         const { project: p, playhead: t, sources: src } = latest.current;
-        await renderPlan(ctx, planFrame(p, t), src, () => !dirty.current);
+        const started = performance.now();
+        let drawn = true;
+        await renderPlan(ctx, planFrame(p, t), src, () => { const current = !dirty.current; if (!current) drawn = false; return current; });
+        if (drawn) frameStats.record(performance.now() - started);
+        else frameStats.drop(); // a newer request replaced this one before it was drawn
       } while (dirty.current);
     } catch {
       /* a failed frame must not stop later ones */
@@ -152,6 +169,7 @@ export function Preview({ className = '' }: { className?: string }) {
     }
   }, []);
   useEffect(() => { void render(); }, [shown, playhead, sources, render, cw]);
+  useEffect(() => () => { renderer.current?.dispose(); renderer.current = null; }, []);
 
   const duration = projectDuration(project);
 

@@ -8,6 +8,7 @@ import { openVideoSource, type VideoSource } from '@reffect/engine/host';
 import { displaySize } from '@reffect/engine/media';
 import { computePeaks, decodeAudio, player } from '../_lib/audio';
 import { DEFAULT_FONT } from '../_lib/fonts';
+import { newId } from '../_lib/id';
 import { DEFAULT_PROJECT_NAME, T } from '../_lib/strings';
 
 export type ClipPatch = Extract<Command, { type: 'updateClip' }>['patch'];
@@ -105,7 +106,6 @@ function readRipple(): boolean {
   try { return typeof window !== 'undefined' && localStorage.getItem(RIPPLE_KEY) === '1'; } catch { return false; }
 }
 
-const newId = () => crypto.randomUUID();
 const fps = (p: Project) => p.settings.fps;
 const clampTime = (p: Project, t: Us) => Math.min(Math.max(0, t), Math.max(0, projectDuration(p) - Math.round(1e6 / fps(p))));
 

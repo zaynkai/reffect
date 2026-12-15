@@ -4,7 +4,8 @@ import { projectDuration, snapToFrame, type Clip, type Id, type TrackColor } fro
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { formatTime } from '../_lib/render';
 import { PEAKS_PER_SECOND } from '../_lib/audio';
-import { LOCALES, T, useLocale } from '../_lib/strings';
+import { newId } from '../_lib/id';
+import { T } from '../_lib/strings';
 import { selectProject, useStudio, type ThumbUrl } from '../_state/studio';
 import { FilmIcon, MagnetIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, SpeakerIcon, SpeakerOffIcon, TextIcon, SplitIcon, TrashIcon } from './Icons';
 import { ZoomControl } from './ZoomControl';
@@ -85,6 +86,11 @@ const COLOR_VAR = { cyan: 'var(--color-cyan)', amber: 'var(--color-amber)', crim
 const trackColorOf = (t: { color?: TrackColor }, index: number): TrackColor => t.color ?? PALETTE[index % PALETTE.length]!;
 
 /** scrollLeft counts from the start edge in both directions: 0 at the start, growing towards the end. */
+/**
+ * Time runs left to right in every language, like the transport buttons and the timecode beside the picture.
+ * The panels and labels around the timeline still follow the language. (Flip to true to let time run right to left.)
+ */
+const TIME_RTL = false;
 const scrollPos = (el: HTMLElement, rtl: boolean) => (rtl ? -el.scrollLeft : el.scrollLeft);
 const setScrollPos = (el: HTMLElement, v: number, rtl: boolean) => { el.scrollLeft = rtl ? -v : v; };
 /** Distance of a pointer from the start edge of an element: the time axis begins on the right in RTL. */
@@ -97,7 +103,7 @@ const KIND_BG = {
   effect: 'bg-track-effect/40',
 } as const;
 
-export function Timeline({ className = '' }: { className?: string }) {
+export function Timeline({ className = '', onPick }: { className?: string; onPick?: () => void }) {
   const project = useStudio(selectProject);
   const selection = useStudio((s) => s.selection);
   const pps = useStudio((s) => s.pxPerSecond);
@@ -118,7 +124,7 @@ export function Timeline({ className = '' }: { className?: string }) {
   const [reorder, setReorder] = useState<{ from: number; to: number } | null>(null); // a track label being dragged to a new layer
   const anchorX = useRef<number | null>(null); // zoom anchor (px from the scroller's left) when the cursor drives the zoom
   const fps = project.settings.fps;
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const rtlRef = useRef(rtl);
   rtlRef.current = rtl;
   const duration = projectDuration(project);
@@ -208,6 +214,7 @@ export function Timeline({ className = '' }: { className?: string }) {
   const selectClip = (id: Id, mode: 'replace' | 'toggle' | 'keep') => {
     if (mode === 'toggle') select(id, true);
     else if (mode === 'replace' || !useStudio.getState().selection.includes(id)) select(id); // 'keep': a right-click inside a selection leaves it whole
+    if (mode !== 'keep') onPick?.(); // picking a clip opens its Nodes
   };
   const openClipMenu = (clip: Clip, x: number, y: number, atUs: number) => {
     const { playhead, seek: go, openMenu } = useStudio.getState();
@@ -241,7 +248,7 @@ export function Timeline({ className = '' }: { className?: string }) {
   const moveClipTo = (clip: Clip, from: Id, start: number, target: string) => {
     if (target === from) { if (start !== clip.start) run({ type: 'moveClip', clipId: clip.id, start }); return; }
     if (target === 'new-top' || target === 'new-bottom') {
-      const trackId = crypto.randomUUID();
+      const trackId = newId();
       run([{ type: 'addTrack', trackId, kind: clip.kind, index: target === 'new-top' ? project.tracks.length : 0 }, { type: 'moveClip', clipId: clip.id, start, trackId }]);
       return;
     }
@@ -255,7 +262,7 @@ export function Timeline({ className = '' }: { className?: string }) {
     while (j >= 0 && j < project.tracks.length && project.tracks[j]!.kind !== clip.kind) j += step; // lanes of other kinds are skipped
     const lane = project.tracks[j];
     if (lane) { moveClipTo(clip, project.tracks[at]!.id, nearestFree(lane.clips, clip.start, clip.duration), lane.id); return; }
-    const trackId = crypto.randomUUID();
+    const trackId = newId();
     run([{ type: 'addTrack', trackId, kind: clip.kind, index: dir === 'up' ? at + 1 : at }, { type: 'moveClip', clipId: clip.id, start: clip.start, trackId }]);
   };
   const mediaDur = (c: Clip) => project.media[(c as { mediaId?: Id }).mediaId ?? '']?.durationUs;
@@ -314,7 +321,7 @@ export function Timeline({ className = '' }: { className?: string }) {
         </div>
       )}
       <div className="relative min-h-0 min-w-0 flex-1">
-      <div ref={scroller} id="timeline-scroller" onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = scrollPos(e.currentTarget, rtlRef.current); setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
+      <div ref={scroller} id="timeline-scroller" dir={TIME_RTL ? 'rtl' : 'ltr'} onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = scrollPos(e.currentTarget, rtlRef.current); setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
         <div
           className="relative min-w-full"
           style={{ width: contentW }}
@@ -418,7 +425,7 @@ export function Timeline({ className = '' }: { className?: string }) {
 
 /** Its own component, so playback re-renders only this line and not the whole timeline. */
 function Playhead() {
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const playhead = useStudio((s) => s.playhead);
   const pps = useStudio((s) => s.pxPerSecond);
   return (
@@ -456,7 +463,7 @@ function ClipView(props: {
   onTrim(edge: 'start' | 'end', at: number): void;
 }) {
   const { clip, pps, selected, thumbs, label, aspect, fps, limits, edgeOverride } = props;
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const drag = useRef<{ mode: Mode; startX: number; moved: boolean } | null>(null);
   const [live, setLive] = useState<{ mode: Mode; dx: number; target?: string; dy?: number } | null>(null);
 
@@ -643,7 +650,7 @@ function Joint(props: {
   onCommit(a: Clip, b: Clip, to: number): void;
 }) {
   const { a, b, pps, fps, roomA, roomB, live } = props;
-  const rtl = LOCALES[useLocale()].dir === 'rtl';
+  const rtl = TIME_RTL;
   const startX = useRef<number | null>(null);
   const frame = Math.round(1e6 / fps);
   const cut = a.start + a.duration;

@@ -16,7 +16,7 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 }
 
-const DEFAULT_MEDIA_W = 296; // the side card: a 56px rail plus the panel
+const DEFAULT_MEDIA_W = 304; // the side column: a 56px rail card, an 8px gap and the panel card
 const DEFAULT_TIMELINE_H = 240;
 const MIN_MEDIA_W = 240;
 const MIN_TIMELINE_H = 160;
@@ -160,7 +160,7 @@ export default function Studio() {
           <ResizeHandle orientation="vertical" rtl={rtl} value={mediaW} min={MIN_MEDIA_W} max={mediaMax} label={T.resizeMedia} className={`md:[grid-area:3/2/4/3] ${focus ? 'hidden!' : ''}`} onChange={(v) => setSizes((s) => ({ ...s, mediaW: v }))} onReset={() => setSizes((s) => ({ ...s, mediaW: DEFAULT_MEDIA_W }))} />
           <Preview className="md:[grid-area:3/3/4/4]" />
           <ResizeHandle orientation="horizontal" invert value={timelineH} min={MIN_TIMELINE_H} max={timelineMax} label={T.resizeTimeline} className={`md:[grid-area:4/1/5/4] ${focus ? 'hidden!' : ''}`} onChange={(v) => setSizes((s) => ({ ...s, timelineH: v }))} onReset={() => setSizes((s) => ({ ...s, timelineH: DEFAULT_TIMELINE_H }))} />
-          <Timeline className={`md:[grid-area:5/1/6/4] ${focus ? 'hidden!' : ''}`} />
+          <Timeline className={`md:[grid-area:5/1/6/4] ${focus ? 'hidden!' : ''}`} onPick={() => setPanel('nodes')} />
         </>
       ) : (
         <EmptyState onImport={chooseFiles} dragging={dragging} busy={busy} />

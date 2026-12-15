@@ -1,5 +1,5 @@
 import type { ChromaKey, FramePlan, Id } from '@reffect/engine';
-import { drawUpright, type VideoSource } from '@reffect/engine/host';
+import { drawUpright, type PictureFrame, type VideoSource } from '@reffect/engine/host';
 
 /** One scratch canvas, reused: the keyed picture is built here, then drawn through the clip's transform. */
 let scratch: HTMLCanvasElement | null = null;
@@ -75,7 +75,7 @@ export async function renderPlan(
   sources: Record<Id, VideoSource>,
   isCurrent: () => boolean,
 ): Promise<void> {
-  type Item = { kind: 'video'; frame: VideoFrame; source: VideoSource; transform: Placed; chroma: ChromaKey | null } | { kind: 'text'; layer: Extract<FramePlan['layers'][number], { kind: 'text' }> };
+  type Item = { kind: 'video'; frame: PictureFrame; source: VideoSource; transform: Placed; chroma: ChromaKey | null } | { kind: 'text'; layer: Extract<FramePlan['layers'][number], { kind: 'text' }> };
   const items: Item[] = [];
   for (const layer of plan.layers) {
     if (layer.kind === 'text') { items.push({ kind: 'text', layer }); continue; }

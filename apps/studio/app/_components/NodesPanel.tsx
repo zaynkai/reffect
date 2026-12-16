@@ -1,17 +1,18 @@
 'use client';
 
-import { findClip, type ChromaKey, type Clip, type EffectName, type Id } from '@reffect/engine';
+import { findClip, localize, type Clip, type EffectInstance, type Id, type ParamDef, type ParamValue } from '@reffect/engine';
 import { useRef, useState, type ReactNode } from 'react';
+import { useEffects } from '../_lib/effects';
 import { DEFAULT_FONT, FONTS } from '../_lib/fonts';
 import { formatTime } from '../_lib/render';
-import { T } from '../_lib/strings';
+import { T, useLocale } from '../_lib/strings';
 import { selectProject, useStudio, type ClipPatch } from '../_state/studio';
 import { ColorField } from './ColorPicker';
-import { AlignCenterIcon, AlignEndIcon, AlignStartIcon, FilmIcon, SparklesIcon, SpeakerIcon, TextIcon, UploadIcon } from './Icons';
+import { AlignCenterIcon, AlignEndIcon, AlignStartIcon, ChevronDownIcon, ChevronUpIcon, FilmIcon, SparklesIcon, SpeakerIcon, TextIcon, TrashIcon, UploadIcon } from './Icons';
 import { Switch } from './Switch';
-import { sectionLabel } from './ui';
+import { iconBtn, sectionLabel } from './ui';
 
-const EFFECTS: EffectName[] = ['zoom-in', 'rgb-split', 'shake', 'flash', 'fade'];
+const EFFECTS = ['zoom-in', 'rgb-split', 'shake', 'flash', 'fade'] as const;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const round = (n: number, digits: number) => Math.round(n * 10 ** digits) / 10 ** digits;
 
@@ -120,17 +121,60 @@ function Toggle({ label, on, onChange, children }: { label: string; on: boolean;
 
 const SHADOW = { color: '#000000', opacity: 0.6, blur: 0.008, x: 0.003, y: 0.003 };
 const STROKE = { color: '#000000', width: 0.004 };
-const DEFAULT_KEY: ChromaKey = { color: '#00FF00', similarity: 0.4, smoothness: 0.1 };
+const UNIT_LABEL: Record<string, string> = { px: 'px', '%': '%', deg: '°', x: '×' };
 
-/** Background removal for a green or blue screen: a switch, the colour to remove, and how forgiving to be. */
-function ChromaFields({ chroma, onChange }: { chroma: ChromaKey | null | undefined; onChange(v: ChromaKey | null): void }) {
-  const key = chroma ?? DEFAULT_KEY;
+/** One setting of an effect, drawn from its definition. */
+function ParamField({ def, value, onChange }: { def: ParamDef; value: ParamValue | undefined; onChange(v: ParamValue): void }) {
+  const locale = useLocale();
+  const label = localize(def.label, locale);
+  switch (def.type) {
+    case 'number': {
+      const step = def.step ?? 1;
+      return <NumberField label={label} value={typeof value === 'number' ? value : def.default} min={def.min} max={def.max} step={step} digits={step < 1 ? 2 : 0} unit={def.unit ? UNIT_LABEL[def.unit] : undefined} slider onCommit={onChange} />;
+    }
+    case 'color':
+      return <ColorField label={label} value={typeof value === 'string' ? value : def.default} onCommit={onChange} />;
+    case 'boolean':
+      return (
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-fg-muted">{label}</span>
+          <Switch checked={typeof value === 'boolean' ? value : def.default} onChange={onChange} label={label} />
+        </div>
+      );
+    case 'select':
+      return <SelectField label={label} value={typeof value === 'string' ? value : def.default} options={def.options.map((o) => ({ value: o.value, label: localize(o.label, locale) }))} onChange={onChange} />;
+  }
+}
+
+/** The effects on a clip, in the order they run: a switch, the settings from the definition, and move / remove. */
+function EffectsSection({ clipId, list }: { clipId: Id; list: EffectInstance[] }) {
+  const registry = useEffects();
+  const locale = useLocale();
+  const run = useStudio((s) => s.run);
+  const update = (e: EffectInstance, patch: { enabled?: boolean; params?: Record<string, ParamValue> }) => run({ type: 'updateEffect', clipId, effectId: e.id, patch });
+
   return (
-    <Toggle label={T.chromaTitle} on={!!chroma} onChange={(v) => onChange(v ? DEFAULT_KEY : null)}>
-      <ColorField label={T.fieldKeyColor} value={key.color} onCommit={(v) => onChange({ ...key, color: v })} />
-      <NumberField label={T.fieldSimilarity} value={key.similarity * 100} min={0} max={100} unit="%" slider onCommit={(v) => onChange({ ...key, similarity: v / 100 })} />
-      <NumberField label={T.fieldSmoothness} value={key.smoothness * 100} min={0} max={100} unit="%" slider onCommit={(v) => onChange({ ...key, smoothness: v / 100 })} />
-    </Toggle>
+    <div className="border-line flex flex-col gap-3 border-t pt-3">
+      <div className="text-xs font-medium">{T.nodeEffects}</div>
+      {list.length === 0 && <p className="text-fg-subtle text-xs">{T.effectsNone}</p>}
+      {list.map((e, i) => {
+        const def = registry.get(e.effect);
+        const name = def ? localize(def.name, locale) : e.effect;
+        return (
+          <div key={e.id} className="bg-canvas flex flex-col gap-3 rounded-md p-2.5">
+            <div className="flex items-center gap-1 text-xs font-medium">
+              <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
+              {i > 0 && <button type="button" aria-label={T.effectMoveUp} data-tip={T.effectMoveUp} onClick={() => run({ type: 'moveEffect', clipId, effectId: e.id, index: i - 1 })} className={iconBtn}><ChevronUpIcon size={14} /></button>}
+              {i < list.length - 1 && <button type="button" aria-label={T.effectMoveDown} data-tip={T.effectMoveDown} onClick={() => run({ type: 'moveEffect', clipId, effectId: e.id, index: i + 1 })} className={iconBtn}><ChevronDownIcon size={14} /></button>}
+              <button type="button" aria-label={T.effectRemove} data-tip={T.effectRemove} onClick={() => run({ type: 'removeEffect', clipId, effectId: e.id })} className={iconBtn}><TrashIcon size={14} /></button>
+              <Switch checked={e.enabled} onChange={(v) => update(e, { enabled: v })} label={name} />
+            </div>
+            {!def && <p className="text-fg-subtle text-xs">{T.effectMissing}</p>}
+            {def && e.enabled && def.params.map((p) => <ParamField key={p.id} def={p} value={e.params[p.id]} onChange={(v) => update(e, { params: { [p.id]: v } })} />)}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -311,7 +355,7 @@ export function NodesPanel() {
               {transformFields(clip.transform, true)}
               <NumberField label={T.fieldSpeed} value={clip.speed} min={0.25} max={4} step={0.25} digits={2} unit="×" slider onCommit={(v) => patch({ speed: v })} />
               {audioFields(clip)}
-              <ChromaFields chroma={clip.chroma} onChange={(v) => patch({ chroma: v })} />
+              <EffectsSection clipId={clip.id} list={clip.effects ?? []} />
             </>
           )}
           {clip.kind === 'audio' && (
@@ -324,13 +368,14 @@ export function NodesPanel() {
             <>
               {textFields(clip)}
               {transformFields(clip.transform, false)}
+              <EffectsSection clipId={clip.id} list={clip.effects ?? []} />
             </>
           )}
           {clip.kind === 'effect' && (
             <>
               <label className="flex items-center justify-between gap-3 text-xs">
                 <span className="text-fg-muted">{T.fieldEffect}</span>
-                <select value={clip.effect} onChange={(e) => patch({ effect: e.target.value as EffectName })} className="bg-canvas text-fg h-8 w-32 rounded-md px-2 outline-none focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
+                <select value={clip.effect} onChange={(e) => patch({ effect: e.target.value as (typeof EFFECTS)[number] })} className="bg-canvas text-fg h-8 w-32 rounded-md px-2 outline-none focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
                   {EFFECTS.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </label>

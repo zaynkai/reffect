@@ -1,9 +1,9 @@
 import type { Us } from './time';
-import type { ChromaKey, Clip, EffectName, Id, Project, TextStyle, Transform } from './types';
+import type { Clip, EffectInstance, EffectName, Id, Project, TextStyle, Transform } from './types';
 
 export type Layer =
-  | { kind: 'video'; clipId: Id; mediaId: Id; /** Time inside the source media. */ sourceTime: Us; transform: Transform; chroma: ChromaKey | null }
-  | { kind: 'text'; clipId: Id; text: string; style: TextStyle; transform: Transform }
+  | { kind: 'video'; clipId: Id; mediaId: Id; /** Time inside the source media. */ sourceTime: Us; transform: Transform; /** Enabled effects, in order. */ effects: EffectInstance[] }
+  | { kind: 'text'; clipId: Id; text: string; style: TextStyle; transform: Transform; effects: EffectInstance[] }
   /** Applies to every layer before it in the list. progress runs 0..1 across the clip. */
   | { kind: 'effect'; clipId: Id; effect: EffectName; intensity: number; progress: number };
 
@@ -14,6 +14,8 @@ export interface FramePlan {
   /** Bottom to top. */
   layers: Layer[];
 }
+
+const enabled = (list: EffectInstance[] | undefined): EffectInstance[] => (list ? list.filter((e) => e.enabled) : []);
 
 export const clipEnd = (c: Clip): Us => c.start + c.duration;
 
@@ -36,10 +38,10 @@ export function planFrame(p: Project, t: Us): FramePlan {
     if (!c) continue;
     switch (c.kind) {
       case 'video':
-        layers.push({ kind: 'video', clipId: c.id, mediaId: c.mediaId, sourceTime: Math.round(c.sourceStart + (t - c.start) * c.speed), transform: c.transform, chroma: c.chroma ?? null });
+        layers.push({ kind: 'video', clipId: c.id, mediaId: c.mediaId, sourceTime: Math.round(c.sourceStart + (t - c.start) * c.speed), transform: c.transform, effects: enabled(c.effects) });
         break;
       case 'text':
-        layers.push({ kind: 'text', clipId: c.id, text: c.text, style: c.style, transform: c.transform });
+        layers.push({ kind: 'text', clipId: c.id, text: c.text, style: c.style, transform: c.transform, effects: enabled(c.effects) });
         break;
       case 'effect':
         layers.push({ kind: 'effect', clipId: c.id, effect: c.effect, intensity: c.intensity, progress: (t - c.start) / c.duration });

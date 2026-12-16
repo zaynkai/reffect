@@ -1,6 +1,7 @@
+import { effectProblem, MAX_EFFECTS_PER_CLIP, paramsProblem } from './effect-check';
 import { fail, ok, type Result } from './errors';
 import type {
-  ChromaKey, Clip, TrackColor, EffectName, Id, MediaRef, Project, Settings, TextStyle, Track, TrackKind, Transform,
+  Clip, EffectInstance, TrackColor, EffectName, Id, MediaRef, ParamValue, Project, Settings, TextStyle, Track, TrackKind, Transform,
 } from './types';
 import type { Us } from './time';
 
@@ -12,8 +13,6 @@ export interface ClipPatch {
   style?: Partial<TextStyle>;
   effect?: EffectName;
   intensity?: number;
-  /** null removes the key. */
-  chroma?: ChromaKey | null;
   muted?: boolean;
   fadeIn?: Us;
   fadeOut?: Us;
@@ -40,7 +39,13 @@ export type Command =
   | { type: 'moveClip'; clipId: Id; start: Us; trackId?: Id }
   | { type: 'trimClip'; clipId: Id; edge: 'start' | 'end'; to: Us }
   | { type: 'splitClip'; clipId: Id; at: Us; newClipId: Id }
-  | { type: 'updateClip'; clipId: Id; patch: ClipPatch };
+  | { type: 'updateClip'; clipId: Id; patch: ClipPatch }
+  /** Effects live on video and text clips and run in list order. `index` defaults to the end. */
+  | { type: 'addEffect'; clipId: Id; effect: EffectInstance; index?: number }
+  | { type: 'removeEffect'; clipId: Id; effectId: Id }
+  /** `params` is merged into the existing settings. */
+  | { type: 'updateEffect'; clipId: Id; effectId: Id; patch: { enabled?: boolean; params?: Record<string, ParamValue> } }
+  | { type: 'moveEffect'; clipId: Id; effectId: Id; index: number };
 
 const end = (c: Clip): Us => c.start + c.duration;
 const isInt = (n: number) => Number.isSafeInteger(n);
@@ -240,7 +245,7 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       const f = locate(p, cmd.clipId);
       if (!f) return fail('not-found', `clip "${cmd.clipId}" not found`);
       const c = f.clip;
-      const { speed, volume, transform, text, style, effect, intensity, chroma, muted, fadeIn, fadeOut } = cmd.patch;
+      const { speed, volume, transform, text, style, effect, intensity, muted, fadeIn, fadeOut } = cmd.patch;
       let next: Clip = c;
       const bad = (what: string) => fail('invalid-argument', `${what} does not apply to a ${c.kind} clip`);
       if (speed !== undefined) {
@@ -256,14 +261,6 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       if (transform !== undefined) {
         if (c.kind !== 'video' && c.kind !== 'text') return bad('transform');
         next = { ...next, transform: { ...(next as { transform: Transform }).transform, ...transform } } as Clip;
-      }
-      if (chroma !== undefined) {
-        if (c.kind !== 'video') return bad('chroma');
-        if (chroma !== null) {
-          if (!/^#[0-9a-fA-F]{6}$/.test(chroma.color)) return fail('invalid-argument', 'chroma color must be #RRGGBB');
-          if (!(chroma.similarity >= 0 && chroma.similarity <= 1) || !(chroma.smoothness >= 0 && chroma.smoothness <= 1)) return fail('invalid-argument', 'similarity and smoothness must be within 0..1');
-        }
-        next = { ...next, chroma } as Clip;
       }
       if (muted !== undefined) {
         if (c.kind !== 'video' && c.kind !== 'audio') return bad('muted');
@@ -299,5 +296,66 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       const src = checkSourceRange(p, next); if (!src.ok) return src; // a slower speed may run past the media
       return ok(withTrack(p, f.trackIndex, { ...f.track, clips: f.track.clips.map((x) => (x.id === c.id ? next : x)) }));
     }
+    case 'addEffect': {
+      const t = effectTarget(p, cmd.clipId);
+      if (!t.ok) return t;
+      const list = t.value.clip.effects ?? [];
+      const bad = effectProblem(cmd.effect);
+      if (bad) return fail('invalid-argument', bad);
+      if (list.some((e) => e.id === cmd.effect.id)) return fail('duplicate-id', `effect id "${cmd.effect.id}" is already on this clip`);
+      if (list.length >= MAX_EFFECTS_PER_CLIP) return fail('invalid-argument', `a clip can have at most ${MAX_EFFECTS_PER_CLIP} effects`);
+      const at = cmd.index ?? list.length;
+      if (!isInt(at) || at < 0 || at > list.length) return fail('invalid-argument', 'effect index is out of range');
+      return ok(withEffects(p, t.value, [...list.slice(0, at), cmd.effect, ...list.slice(at)]));
+    }
+    case 'removeEffect': {
+      const t = effectTarget(p, cmd.clipId);
+      if (!t.ok) return t;
+      const list = t.value.clip.effects ?? [];
+      if (!list.some((e) => e.id === cmd.effectId)) return fail('not-found', `effect "${cmd.effectId}" not found on this clip`);
+      return ok(withEffects(p, t.value, list.filter((e) => e.id !== cmd.effectId)));
+    }
+    case 'updateEffect': {
+      const t = effectTarget(p, cmd.clipId);
+      if (!t.ok) return t;
+      const list = t.value.clip.effects ?? [];
+      const cur = list.find((e) => e.id === cmd.effectId);
+      if (!cur) return fail('not-found', `effect "${cmd.effectId}" not found on this clip`);
+      const { enabled, params } = cmd.patch;
+      if (enabled !== undefined && typeof enabled !== 'boolean') return fail('invalid-argument', 'enabled must be true or false');
+      if (params !== undefined) {
+        const bad = paramsProblem(params);
+        if (bad) return fail('invalid-argument', bad);
+      }
+      const next: EffectInstance = { ...cur, enabled: enabled ?? cur.enabled, params: params ? { ...cur.params, ...params } : cur.params };
+      return ok(withEffects(p, t.value, list.map((e) => (e.id === cur.id ? next : e))));
+    }
+    case 'moveEffect': {
+      const t = effectTarget(p, cmd.clipId);
+      if (!t.ok) return t;
+      const list = t.value.clip.effects ?? [];
+      const from = list.findIndex((e) => e.id === cmd.effectId);
+      if (from < 0) return fail('not-found', `effect "${cmd.effectId}" not found on this clip`);
+      if (!isInt(cmd.index) || cmd.index < 0 || cmd.index >= list.length) return fail('invalid-argument', 'effect index is out of range');
+      const next = list.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(cmd.index, 0, moved!);
+      return ok(withEffects(p, t.value, next));
+    }
   }
+}
+
+type EffectTarget = { track: Track; trackIndex: number; clip: Extract<Clip, { kind: 'video' | 'text' }> };
+
+/** The clip an effect command acts on: effects exist on video and text clips only. */
+function effectTarget(p: Project, clipId: Id): Result<EffectTarget> {
+  const f = locate(p, clipId);
+  if (!f) return fail('not-found', `clip "${clipId}" not found`);
+  if (f.clip.kind !== 'video' && f.clip.kind !== 'text') return fail('invalid-argument', `effects do not apply to a ${f.clip.kind} clip`);
+  return ok({ track: f.track, trackIndex: f.trackIndex, clip: f.clip });
+}
+
+function withEffects(p: Project, t: EffectTarget, effects: EffectInstance[]): Project {
+  const next = { ...t.clip, effects } as Clip;
+  return withTrack(p, t.trackIndex, { ...t.track, clips: t.track.clips.map((x) => (x.id === next.id ? next : x)) });
 }

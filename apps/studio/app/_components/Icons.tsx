@@ -36,6 +36,8 @@ export const SettingsIcon = icon(<><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 
 export const ImageIcon = icon(<><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></>);
 export const MusicIcon = icon(<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>);
 export const FileIcon = icon(<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></>);
+export const ChevronUpIcon = icon(<path d="m6 15 6-6 6 6" />);
+export const ChevronDownIcon = icon(<path d="m6 9 6 6 6-6" />);
 export const CheckIcon = icon(<path d="m5 12 5 5L20 7" />);
 export const XIcon = icon(<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>);
 export const AlignStartIcon = icon(<><path d="M4 6h16" /><path d="M4 12h10" /><path d="M4 18h13" /></>);

@@ -1,3 +1,4 @@
+import { effectProblem } from './effect-check';
 import type { Clip, Project } from './types';
 import { SCHEMA_VERSION } from './types';
 
@@ -34,6 +35,15 @@ export function validateProject(p: Project): Issue[] {
         const m = p.media[c.mediaId];
         if (!m) add(cp, `unknown media "${c.mediaId}"`);
         if (!(c.speed > 0)) add(cp, 'speed must be > 0');
+      }
+      if ((c.kind === 'video' || c.kind === 'text') && c.effects) {
+        const seen = new Set<string>();
+        c.effects.forEach((e, ei) => {
+          const msg = effectProblem(e);
+          if (msg) add(`${cp}.effects[${ei}]`, msg);
+          else if (seen.has(e.id)) add(`${cp}.effects[${ei}]`, `duplicate effect id "${e.id}"`);
+          seen.add(e.id);
+        });
       }
       prev = c;
     });

@@ -1,11 +1,48 @@
-import type { ChromaKey, FramePlan, Id } from '@reffect/engine';
+import { effectTargets, filterString, resolveParams, type EffectInstance, type FramePlan, type Id } from '@reffect/engine';
 import { drawUpright, type PictureFrame, type VideoSource } from '@reffect/engine/host';
+import { effects } from './effects';
 
-/** One scratch canvas, reused: the keyed picture is built here, then drawn through the clip's transform. */
-let scratch: HTMLCanvasElement | null = null;
+/** Two scratch canvases, reused: a picture is built here (keyed, filtered), then drawn through the clip's transform. */
+const scratch: (HTMLCanvasElement | null)[] = [null, null];
+function scratchCanvas(i: 0 | 1, width: number, height: number): HTMLCanvasElement {
+  const c = (scratch[i] ??= document.createElement('canvas'));
+  if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+  return c;
+}
+
+interface Key { color: string; similarity: number; smoothness: number }
+
+/** What an effect list comes down to when drawing: runs of CSS filters, and pixel passes between them. */
+type Stage = { kind: 'filter'; css: string } | { kind: 'key'; key: Key };
+
+const canvasFilter = (): boolean => typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
+
+/**
+ * Turns a clip's effects into drawing stages, in order. Effects whose definition is missing, that do not fit this kind
+ * of clip, or that change nothing are left out; neighbouring filters merge into one.
+ */
+function stagesOf(list: EffectInstance[], target: 'video' | 'text', frameHeight: number): Stage[] {
+  const out: Stage[] = [];
+  const filters = canvasFilter();
+  for (const inst of list) {
+    const def = effects.get(inst.effect);
+    if (!def || !effectTargets(def).includes(target)) continue;
+    const params = resolveParams(def, inst.params);
+    if (def.render.type === 'filter') {
+      const css = filters ? filterString(def, params, frameHeight) : '';
+      if (!css) continue;
+      const last = out[out.length - 1];
+      if (last?.kind === 'filter') last.css += ` ${css}`;
+      else out.push({ kind: 'filter', css });
+    } else if (def.render.name === 'chroma-key') {
+      out.push({ kind: 'key', key: { color: params.color as string, similarity: (params.similarity as number) / 100, smoothness: (params.smoothness as number) / 100 } });
+    }
+  }
+  return out;
+}
 
 /** Turns pixels near the key colour transparent, with a soft edge, and pulls the key colour's spill out of what stays. */
-function keyOut(canvas: HTMLCanvasElement, key: ChromaKey): void {
+function keyOut(canvas: HTMLCanvasElement, key: Key): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -62,9 +99,37 @@ function place(ctx: CanvasRenderingContext2D, t: Placed, width: number, height: 
   ctx.globalAlpha = Math.min(1, Math.max(0, t.opacity));
 }
 
+/** One video layer through its effects: straight to the canvas when it has none, otherwise via scratch canvases. */
+function drawVideo(ctx: CanvasRenderingContext2D, item: { frame: PictureFrame; source: VideoSource; stages: Stage[] }, width: number, height: number): void {
+  const { stages } = item;
+  const first = stages[0];
+  if (!first) { drawUpright(ctx, item.frame, width, height, item.source.info.rotation, { clear: false }); return; }
+  if (stages.length === 1 && first.kind === 'filter') {
+    ctx.filter = first.css; // the caller restores the context afterwards
+    drawUpright(ctx, item.frame, width, height, item.source.info.rotation, { clear: false });
+    return;
+  }
+  let a = scratchCanvas(0, width, height);
+  let b = scratchCanvas(1, width, height);
+  const actx = a.getContext('2d', { willReadFrequently: true })!;
+  actx.clearRect(0, 0, width, height);
+  drawUpright(actx, item.frame, width, height, item.source.info.rotation, { clear: false });
+  for (const [i, stage] of stages.entries()) {
+    if (stage.kind === 'key') { keyOut(a, stage.key); continue; }
+    if (i === stages.length - 1) { ctx.filter = stage.css; break; } // the last filter is applied by the final draw below
+    const bctx = b.getContext('2d', { willReadFrequently: true })!;
+    bctx.clearRect(0, 0, width, height);
+    bctx.filter = stage.css;
+    bctx.drawImage(a, 0, 0);
+    bctx.filter = 'none';
+    [a, b] = [b, a];
+  }
+  ctx.drawImage(a, 0, 0);
+}
+
 /**
- * Preview renderer: video and text layers with their transforms. Effects arrive with the real
- * renderer (engine milestone M3), which will replace this function without changing the studio around it.
+ * Preview renderer: video and text layers with their transforms and per-clip effects. Adjustment-layer effect clips are
+ * not drawn yet. The real renderer (engine milestone M3) will replace this function without changing the studio around it.
  *
  * It fetches every frame first and draws only then, so an abandoned render never leaves a
  * half-drawn or blank canvas behind.
@@ -75,14 +140,17 @@ export async function renderPlan(
   sources: Record<Id, VideoSource>,
   isCurrent: () => boolean,
 ): Promise<void> {
-  type Item = { kind: 'video'; frame: PictureFrame; source: VideoSource; transform: Placed; chroma: ChromaKey | null } | { kind: 'text'; layer: Extract<FramePlan['layers'][number], { kind: 'text' }> };
+  type Item =
+    | { kind: 'video'; frame: PictureFrame; source: VideoSource; transform: Placed; stages: Stage[] }
+    | { kind: 'text'; layer: Extract<FramePlan['layers'][number], { kind: 'text' }>; stages: Stage[] };
+  const frameHeight = ctx.canvas.height;
   const items: Item[] = [];
   for (const layer of plan.layers) {
-    if (layer.kind === 'text') { items.push({ kind: 'text', layer }); continue; }
+    if (layer.kind === 'text') { items.push({ kind: 'text', layer, stages: stagesOf(layer.effects, 'text', frameHeight) }); continue; }
     if (layer.kind !== 'video') continue;
     const source = sources[layer.mediaId];
     if (!source) continue;
-    items.push({ kind: 'video', frame: await source.frames.getFrame(layer.sourceTime), source, transform: layer.transform, chroma: layer.chroma }); // borrowed: draw now, never close
+    items.push({ kind: 'video', frame: await source.frames.getFrame(layer.sourceTime), source, transform: layer.transform, stages: stagesOf(layer.effects, 'video', frameHeight) }); // borrowed: draw now, never close
   }
   if (!isCurrent()) return; // a newer request replaced this one
 
@@ -93,20 +161,12 @@ export async function renderPlan(
     ctx.save();
     if (item.kind === 'video') {
       place(ctx, item.transform, width, height);
-      if (item.chroma) {
-        if (!scratch) scratch = document.createElement('canvas');
-        if (scratch.width !== width || scratch.height !== height) { scratch.width = width; scratch.height = height; }
-        const sctx = scratch.getContext('2d', { willReadFrequently: true })!;
-        sctx.clearRect(0, 0, width, height);
-        drawUpright(sctx, item.frame, width, height, item.source.info.rotation, { clear: false });
-        keyOut(scratch, item.chroma);
-        ctx.drawImage(scratch, 0, 0);
-      } else {
-        drawUpright(ctx, item.frame, width, height, item.source.info.rotation, { clear: false });
-      }
+      drawVideo(ctx, item, width, height);
     } else {
       const { text, style, transform } = item.layer;
       place(ctx, transform, width, height);
+      const css = item.stages.map((st) => (st.kind === 'filter' ? st.css : '')).filter(Boolean).join(' ');
+      if (css) ctx.filter = css; // applied to each part (background, shadow, text); restore() below clears it
       const px = style.size * height;
       ctx.font = fontOf(style, height);
       ctx.textBaseline = 'middle';

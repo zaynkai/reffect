@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import {
-  canRedo, canUndo, commit, commitAll, createHistory, createProject, findClip, IDENTITY_TRANSFORM,
+  canRedo, canUndo, commit, commitAll, createEffectInstance, createHistory, createProject, effectTargets, findClip, IDENTITY_TRANSFORM,
   planAudio, projectDuration, redo, seconds, snapToFrame, undo,
   type AudioClip, type Clip, type Command, type History, type Id, type Project, type TextClip, type Us, type VideoClip,
 } from '@reffect/engine';
@@ -8,6 +8,7 @@ import { openVideoSource, type VideoSource } from '@reffect/engine/host';
 import { displaySize } from '@reffect/engine/media';
 import { computePeaks, decodeAudio, player } from '../_lib/audio';
 import { DEFAULT_FONT } from '../_lib/fonts';
+import { effects } from '../_lib/effects';
 import { newId } from '../_lib/id';
 import { DEFAULT_PROJECT_NAME, T } from '../_lib/strings';
 
@@ -87,6 +88,8 @@ interface StudioState {
   paste(): void;
   duplicate(): void;
   updateClip(clipId: Id, patch: ClipPatch): void;
+  /** Puts an effect on the selected clip (video or text), with its default settings. Returns false, and says why, when it cannot. */
+  addEffectToSelection(definitionId: string): boolean;
   addText(): void;
   play(): void;
   pause(): void;
@@ -339,6 +342,15 @@ export const useStudio = create<StudioState>((set, get) => {
     },
 
     updateClip(clipId, patch) { get().run({ type: 'updateClip', clipId, patch }); },
+
+    addEffectToSelection(definitionId) {
+      const { selection, showToast } = get();
+      const loc = selection.length === 1 ? findClip(get().history.present, selection[0]!) : null;
+      if (!loc) { showToast(T.effectsPickClip); return false; }
+      const def = effects.get(definitionId);
+      if (!def || (loc.clip.kind !== 'video' && loc.clip.kind !== 'text') || !effectTargets(def).includes(loc.clip.kind)) { showToast(T.effectsNotForClip); return false; }
+      return get().run({ type: 'addEffect', clipId: loc.clip.id, effect: createEffectInstance(def, newId()) });
+    },
 
     addText() {
       const { history, playhead } = get();

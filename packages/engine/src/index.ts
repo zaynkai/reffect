@@ -9,3 +9,4 @@ export { findClip, type ClipLocation } from './core/queries';
 export { planFrame, planAudio, projectDuration, clipEnd, type FramePlan, type Layer, type AudioSegment } from './core/timeline';
 export { validateProject, type Issue } from './core/validate';
 export { migrateProject, runMigrations, MIGRATIONS, type Migrations } from './core/migrate';
+export * from './effects';

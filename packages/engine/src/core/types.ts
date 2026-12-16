@@ -1,6 +1,6 @@
 import type { Us } from './time';
 
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
 
 export type Id = string;
 
@@ -29,14 +29,25 @@ export interface TextStyle {
   stroke?: { color: string; width: number } | null;
 }
 
-/** Makes one colour transparent (a green or blue screen). All three are 0..1 except the colour. */
-export interface ChromaKey {
-  /** #RRGGBB */
-  color: string;
-  /** How far from the key colour still counts as background. */
-  similarity: number;
-  /** Width of the soft edge between removed and kept. */
-  smoothness: number;
+/** A value one effect parameter can hold. Definitions say which kind, and the range, of each. */
+export type ParamValue = number | string | boolean;
+
+/**
+ * One effect on a clip. The project stores only which effect and its settings; what the effect is (its
+ * parameters, ranges, how it draws) comes from a definition looked up by `effect`, so definitions can ship
+ * separately from the project. Effects run in list order. A definition that cannot be found is skipped when
+ * drawing, and the instance is kept so the project survives until it can be found again.
+ */
+export interface EffectInstance {
+  /** Unique within its clip. */
+  id: Id;
+  /** The definition's id, for example "reffect.blur". */
+  effect: string;
+  /** Off keeps the settings but draws without it. */
+  enabled: boolean;
+  /** The definition version these settings were made for. */
+  version?: string;
+  params: Record<string, ParamValue>;
 }
 
 export type EffectName = 'zoom-in' | 'rgb-split' | 'shake' | 'flash' | 'fade';
@@ -58,8 +69,8 @@ export interface VideoClip extends ClipBase {
   speed: number;
   volume: number;
   transform: Transform;
-  /** Absent or null: the picture is used as it is. */
-  chroma?: ChromaKey | null;
+  /** Absent or empty: the picture is used as it is. */
+  effects?: EffectInstance[];
   /** Silenced without forgetting the volume, so un-muting brings it back. */
   muted?: boolean;
   /** The volume rises over this long at the start, and falls over this long at the end. */
@@ -85,6 +96,7 @@ export interface TextClip extends ClipBase {
   text: string;
   style: TextStyle;
   transform: Transform;
+  effects?: EffectInstance[];
 }
 
 /** Applies to the composite of every track below it (an adjustment layer). */

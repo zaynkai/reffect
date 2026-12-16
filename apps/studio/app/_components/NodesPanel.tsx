@@ -1,6 +1,6 @@
 'use client';
 
-import { findClip, localize, type Clip, type EffectInstance, type Id, type ParamDef, type ParamValue } from '@reffect/engine';
+import { containScale, findClip, localize, type Clip, type EffectInstance, type Id, type ParamDef, type ParamValue } from '@reffect/engine';
 import { useRef, useState, type ReactNode } from 'react';
 import { useEffects } from '../_lib/effects';
 import { DEFAULT_FONT, FONTS } from '../_lib/fonts';
@@ -10,7 +10,7 @@ import { selectProject, useStudio, type ClipPatch } from '../_state/studio';
 import { ColorField } from './ColorPicker';
 import { AlignCenterIcon, AlignEndIcon, AlignStartIcon, ChevronDownIcon, ChevronUpIcon, FilmIcon, SparklesIcon, SpeakerIcon, TextIcon, TrashIcon, UploadIcon } from './Icons';
 import { Switch } from './Switch';
-import { iconBtn, sectionLabel } from './ui';
+import { iconBtn, pillSecondary, sectionLabel } from './ui';
 
 const EFFECTS = ['zoom-in', 'rgb-split', 'shake', 'flash', 'fade'] as const;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -242,12 +242,27 @@ export function NodesPanel() {
   const labelOf = (c: Clip) => (c.kind === 'text' ? c.text : c.kind === 'effect' ? c.effect : project.media[c.mediaId]?.name ?? '');
 
   // Sizes are shown in pixels of the project's canvas; the project stores fractions so it survives a change of canvas size.
+  // A picture is drawn as large as fits the canvas without stretching; its scale is relative to that. Sizes are shown in canvas pixels.
+  const mw = media?.width ?? 0;
+  const mh = media?.height ?? 0;
+  const base = mw && mh ? containScale(width, height, mw, mh) : 0;
+  const fitW = base ? mw * base : width;
+  const fitH = base ? mh * base : height;
+  const fillScale = base ? Math.max(width / mw, height / mh) / base : 1;
+
   const transformFields = (t: { x: number; y: number; scale: number; rotation: number; opacity: number }, withSize: boolean) => (
     <>
       {withSize && (
         <>
-          <NumberField label={T.fieldWidth} value={t.scale * width} min={width * 0.1} max={width * 4} unit="px" slider onCommit={(v) => patch({ transform: { scale: v / width } })} />
-          <ReadOut label={T.fieldHeight} value={`${Math.round(t.scale * height)} px`} />
+          <NumberField label={T.fieldWidth} value={t.scale * fitW} min={fitW * 0.1} max={fitW * 4} unit="px" slider onCommit={(v) => patch({ transform: { scale: v / fitW } })} />
+          <ReadOut label={T.fieldHeight} value={`${Math.round(t.scale * fitH)} px`} />
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="text-fg-muted">{T.fieldCanvasSize}</span>
+            <div className="flex items-center gap-1">
+              <button type="button" onClick={() => patch({ transform: { scale: 1 } })} className={`${pillSecondary} h-8 px-3 text-xs`}>{T.fitCanvas}</button>
+              <button type="button" onClick={() => patch({ transform: { scale: fillScale } })} className={`${pillSecondary} h-8 px-3 text-xs`}>{T.fillCanvas}</button>
+            </div>
+          </div>
         </>
       )}
       <NumberField label={T.fieldX} value={t.x * width} min={-width} max={width} unit="px" slider onCommit={(v) => patch({ transform: { x: v / width } })} />

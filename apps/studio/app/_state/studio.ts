@@ -19,6 +19,33 @@ export type MenuItem =
   | { label: string; hint?: string; danger?: boolean; disabled?: boolean; swatch?: string; checked?: boolean; onSelect(): void }
   | 'separator';
 
+/** What the timeline's magnet catches on, and how strongly. */
+export interface SnapSettings {
+  enabled: boolean;
+  /** Edges of clips on every track (and the start of the timeline). */
+  clips: boolean;
+  playhead: boolean;
+  /** Whole seconds. */
+  grid: boolean;
+  /** Pull distance in screen pixels. */
+  strength: number;
+}
+export const DEFAULT_SNAP: SnapSettings = { enabled: true, clips: true, playhead: true, grid: false, strength: 8 };
+const SNAP_KEY = 'reffect.studio.snap';
+function readSnap(): SnapSettings {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem(SNAP_KEY) : null;
+    const v = raw ? (JSON.parse(raw) as Partial<SnapSettings>) : {};
+    return {
+      enabled: typeof v.enabled === 'boolean' ? v.enabled : DEFAULT_SNAP.enabled,
+      clips: typeof v.clips === 'boolean' ? v.clips : DEFAULT_SNAP.clips,
+      playhead: typeof v.playhead === 'boolean' ? v.playhead : DEFAULT_SNAP.playhead,
+      grid: typeof v.grid === 'boolean' ? v.grid : DEFAULT_SNAP.grid,
+      strength: typeof v.strength === 'number' && v.strength >= 2 && v.strength <= 30 ? v.strength : DEFAULT_SNAP.strength,
+    };
+  } catch { return DEFAULT_SNAP; }
+}
+
 export const ZOOM_MIN = 12;
 export const ZOOM_MAX = 2400;
 export const ZOOM_DEFAULT = 80; // pixels per second at 100%
@@ -52,6 +79,7 @@ interface StudioState {
   muteAll: boolean;
   /** Deleting a clip pulls the clips after it back, so no gap is left. */
   ripple: boolean;
+  snap: SnapSettings;
   /** Full preview: the media card and the timeline step aside. */
   focus: boolean;
   /** Copied or cut clips with every detail, as plain copies. `track` groups clips that sat on the same track. */
@@ -99,6 +127,9 @@ interface StudioState {
   /** `ripple` overrides the saved setting for this one deletion. */
   deleteSelected(ripple?: boolean): void;
   toggleRipple(): void;
+  setSnap(patch: Partial<SnapSettings>): void;
+  /** Closes the project and starts an empty one. The studio does not keep projects yet, so this is also how a project is deleted. */
+  resetProject(): void;
   toggleFocus(): void;
   zoom(factor: number): void;
   showToast(message: string): void;
@@ -176,6 +207,7 @@ export const useStudio = create<StudioState>((set, get) => {
     volume: 1,
     muteAll: false,
     ripple: readRipple(),
+    snap: readSnap(),
     focus: false,
     clipboard: null,
     menu: null,
@@ -458,6 +490,23 @@ export const useStudio = create<StudioState>((set, get) => {
       const next = !get().ripple;
       set({ ripple: next });
       try { localStorage.setItem(RIPPLE_KEY, next ? '1' : '0'); } catch { /* the choice still holds for this visit */ }
+    },
+
+    setSnap(patch) {
+      const next = { ...get().snap, ...patch };
+      set({ snap: next });
+      try { localStorage.setItem(SNAP_KEY, JSON.stringify(next)); } catch { /* the choice still holds for this visit */ }
+    },
+
+    resetProject() {
+      const s = get();
+      if (s.playing) s.pause();
+      for (const src of Object.values(s.sources)) src.dispose();
+      for (const list of Object.values(s.thumbs)) for (const t of list) URL.revokeObjectURL(t.url);
+      set({
+        history: createHistory(createProject({ id: newId(), name: DEFAULT_PROJECT_NAME })),
+        sources: {}, thumbs: {}, audio: {}, peaks: {}, playhead: 0, selection: [], menu: null, draftName: '', focus: false,
+      });
     },
 
     toggleFocus() { set((s) => ({ focus: !s.focus })); },

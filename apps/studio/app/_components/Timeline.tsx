@@ -5,9 +5,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { formatTime } from '../_lib/render';
 import { PEAKS_PER_SECOND } from '../_lib/audio';
 import { newId } from '../_lib/id';
+import { trySnap } from '../_lib/snap';
 import { T } from '../_lib/strings';
 import { selectProject, useStudio, type ThumbUrl } from '../_state/studio';
-import { FilmIcon, MagnetIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, SpeakerIcon, SpeakerOffIcon, TextIcon, SplitIcon, TrashIcon } from './Icons';
+import { FilmIcon, MinusIcon, MusicIcon, PlusIcon, SparklesIcon, SpeakerIcon, SpeakerOffIcon, TextIcon, SplitIcon, TrashIcon, RippleIcon } from './Icons';
+import { SnapControl } from './SnapControl';
 import { ZoomControl } from './ZoomControl';
 import { iconBtn, MEDIA_MIME, sectionCard, sectionLabel } from './ui';
 
@@ -121,6 +123,10 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
   const [edges, setEdges] = useState({ left: false, right: false }); // is there more timeline beyond each side?
   const [laneHint, setLaneHint] = useState<string | null>(null); // the lane (or 'new-top' / 'new-bottom') a dragged clip would land on
   const [scrollTop, setScrollTop] = useState(0);
+  const [guide, setGuide] = useState<number | null>(null); // the line a dragged edge is caught on
+  const content = useRef<HTMLDivElement>(null);
+  const marqueeRef = useRef<{ x0: number; y0: number; base: Id[]; active: boolean } | null>(null);
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [reorder, setReorder] = useState<{ from: number; to: number } | null>(null); // a track label being dragged to a new layer
   const anchorX = useRef<number | null>(null); // zoom anchor (px from the scroller's left) when the cursor drives the zoom
   const fps = project.settings.fps;
@@ -290,7 +296,8 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
         <div className="ms-3 flex items-center gap-0.5">
           <button type="button" aria-label={T.split} data-tip={`${T.split} (S)`} onClick={splitAtPlayhead} className={iconBtn}><SplitIcon /></button>
           <button type="button" aria-label={T.delete} data-tip={`${T.delete} (Delete)`} disabled={selection.length === 0} onClick={() => deleteSelected()} className={iconBtn}><TrashIcon /></button>
-          <button type="button" aria-label={T.ripple} aria-pressed={ripple} data-tip={`${T.ripple} · ${T.rippleHint}`} onClick={toggleRipple} className={ripple ? 'bg-raised text-cyan inline-flex size-8 shrink-0 items-center justify-center rounded-sm outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]' : iconBtn}><MagnetIcon /></button>
+          <button type="button" aria-label={T.ripple} aria-pressed={ripple} data-tip={`${T.ripple} · ${T.rippleHint}`} onClick={toggleRipple} className={ripple ? 'bg-raised text-cyan inline-flex size-8 shrink-0 items-center justify-center rounded-sm outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]' : iconBtn}><RippleIcon /></button>
+          <SnapControl />
         </div>
         <div className="ms-auto flex items-center gap-0.5">
           <button type="button" aria-label={T.zoomOut} data-tip={`${T.zoomOut} (-)`} onClick={() => zoom(0.8)} className={iconBtn}><MinusIcon /></button>
@@ -323,8 +330,39 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
       <div className="relative min-h-0 min-w-0 flex-1">
       <div ref={scroller} id="timeline-scroller" dir={TIME_RTL ? 'rtl' : 'ltr'} onContextMenu={(e) => { e.preventDefault(); useStudio.getState().openMenu(e.clientX, e.clientY, [{ label: T.paste, hint: 'Ctrl+V', disabled: !useStudio.getState().clipboard, onSelect: useStudio.getState().paste }, { label: T.selectAll, hint: 'Ctrl+A', onSelect: useStudio.getState().selectAll }, 'separator', { label: T.fit, onSelect: fit }]); }} onScroll={(e) => { lastScroll.current = scrollPos(e.currentTarget, rtlRef.current); setScrollTop(e.currentTarget.scrollTop); updateEdges(); }} className="absolute inset-0 overflow-auto px-3 pb-1.5">
         <div
+          ref={content}
           className="relative min-w-full"
           style={{ width: contentW }}
+          onPointerDown={(e) => {
+            // Press on empty space and drag: a rectangle that selects every clip it touches.
+            if (e.button !== 0 || noClips || (e.target as Element).closest('[data-clip],[data-joint],[data-handle],#ruler')) return;
+            const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+            if (!additive) select(null);
+            const box = e.currentTarget.getBoundingClientRect();
+            marqueeRef.current = { x0: e.clientX - box.left, y0: e.clientY - box.top, base: additive ? useStudio.getState().selection : [], active: false };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const m = marqueeRef.current;
+            if (!m) return;
+            const box = e.currentTarget.getBoundingClientRect();
+            const x1 = e.clientX - box.left;
+            const y1 = e.clientY - box.top;
+            if (!m.active && Math.hypot(x1 - m.x0, y1 - m.y0) < 4) return; // a plain click is not a rectangle
+            m.active = true;
+            setMarquee({ x0: m.x0, y0: m.y0, x1, y1 });
+            const [l, r] = [Math.min(m.x0, x1), Math.max(m.x0, x1)];
+            const [t, b] = [Math.min(m.y0, y1), Math.max(m.y0, y1)];
+            const hit: Id[] = [];
+            tracks.forEach((track, i) => {
+              const top = RULER_H + 4 + i * (TRACK_H + 4);
+              if (top > b || top + TRACK_H < t) return;
+              for (const c of track.clips) if ((c.start / 1e6) * pps <= r && ((c.start + c.duration) / 1e6) * pps >= l) hit.push(c.id);
+            });
+            useStudio.setState({ selection: [...new Set([...m.base, ...hit])] });
+          }}
+          onPointerUp={() => { marqueeRef.current = null; setMarquee(null); }}
+          onPointerCancel={() => { marqueeRef.current = null; setMarquee(null); }}
           onDragOver={(e) => {
             if (!dragMediaId) return;
             e.preventDefault();
@@ -372,7 +410,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
               </div>
             )}
             {!noClips && tracks.map((track) => (
-              <div key={track.id} data-lane={track.id} data-kind={track.kind} className={`relative rounded-sm bg-white/[0.04] ${laneHint === track.id ? 'shadow-[inset_0_0_0_2px_var(--color-cyan)]' : ''}`} style={{ height: TRACK_H }} onPointerDown={() => select(null)}>
+              <div key={track.id} data-lane={track.id} data-kind={track.kind} className={`relative rounded-sm bg-white/[0.04] ${laneHint === track.id ? 'shadow-[inset_0_0_0_2px_var(--color-cyan)]' : ''}`} style={{ height: TRACK_H }} onPointerDown={(e) => { if (!(e.shiftKey || e.ctrlKey || e.metaKey)) select(null); }}>
                 {track.clips.map((clip) => (
                   <ClipView
                     key={clip.id}
@@ -393,6 +431,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
                     ownTrackId={track.id}
                     allTracks={project.tracks}
                     onLaneHint={setLaneHint}
+                    onGuide={setGuide}
                     onMoveTo={(to, target) => moveClipTo(clip, track.id, to, target)}
                     onTrim={(edge, to) => {
                       if (to !== (edge === 'start' ? clip.start : clip.start + clip.duration)) run({ type: 'trimClip', clipId: clip.id, edge, to });
@@ -400,7 +439,7 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
                   />
                 ))}
                 {junctionsOf(track.clips, selection).map(([a, b]) => (
-                  <Joint key={`${a.id}:${b.id}`} a={a} b={b} pps={pps} fps={fps} roomA={extendRoom(a, mediaDur(a))} roomB={extendRoom(b, mediaDur(b))} live={joint?.leftId === a.id ? joint : null} onLive={setJoint} onCommit={commitJoint} />
+                  <Joint key={`${a.id}:${b.id}`} a={a} b={b} pps={pps} fps={fps} onGuide={setGuide} roomA={extendRoom(a, mediaDur(a))} roomB={extendRoom(b, mediaDur(b))} live={joint?.leftId === a.id ? joint : null} onLive={setJoint} onCommit={commitJoint} />
                 ))}
               </div>
             ))}
@@ -412,6 +451,8 @@ export function Timeline({ className = '', onPick }: { className?: string; onPic
             <div className="bg-cyan/20 pointer-events-none absolute z-10 rounded-sm shadow-[inset_0_0_0_2px_var(--color-cyan)]" style={{ insetInlineStart: (ghostStart / 1e6) * pps, width: (dragDur / 1e6) * pps, top: RULER_H + 4, height: TRACK_H }} />
           )}
           {!noClips && <Playhead />}
+          {guide !== null && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-y-0 z-20 w-px" style={{ insetInlineStart: (guide / 1e6) * pps }} />}
+          {marquee && <span aria-hidden className="bg-cyan/10 pointer-events-none absolute z-30 shadow-[inset_0_0_0_1px_var(--color-cyan)]" style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />}
         </div>
       </div>
       {/* edge fades: only on the sides that still have timeline beyond them */}
@@ -458,6 +499,7 @@ function ClipView(props: {
   ownTrackId: Id;
   allTracks: { id: Id; clips: Clip[] }[];
   onLaneHint(hint: string | null): void;
+  onGuide(t: number | null): void;
   onMoveTo(start: number, target: string): void;
   onSelect(mode: 'replace' | 'toggle' | 'keep'): void;
   onTrim(edge: 'start' | 'end', at: number): void;
@@ -465,7 +507,7 @@ function ClipView(props: {
   const { clip, pps, selected, thumbs, label, aspect, fps, limits, edgeOverride } = props;
   const rtl = TIME_RTL;
   const drag = useRef<{ mode: Mode; startX: number; moved: boolean } | null>(null);
-  const [live, setLive] = useState<{ mode: Mode; dx: number; target?: string; dy?: number } | null>(null);
+  const [live, setLive] = useState<{ mode: Mode; dx: number; target?: string; dy?: number; alt: boolean } | null>(null);
 
   const begin = (mode: Mode) => (e: PointerEvent<HTMLElement>) => {
     e.stopPropagation();
@@ -481,9 +523,10 @@ function ClipView(props: {
     const dx = (e.clientX - d.startX) * (rtl ? -1 : 1); // towards the end of time is the same way in both directions
     if (Math.abs(dx) > 3) d.moved = true;
     if (!d.moved) return;
-    if (d.mode !== 'move') { setLive({ mode: d.mode, dx }); return; }
+    if (d.mode !== 'move') { setLive({ mode: d.mode, dx, alt: e.altKey }); props.onGuide(resolve(d.mode, dx, undefined, e.altKey).snap); return; }
     const lane = pickLane(e.clientY);
-    setLive({ mode: 'move', dx, ...lane });
+    setLive({ mode: 'move', dx, alt: e.altKey, ...lane });
+    props.onGuide(resolve('move', dx, lane.target, e.altKey).snap);
     props.onLaneHint(lane.target === props.ownTrackId ? null : lane.target);
   };
 
@@ -506,51 +549,57 @@ function ClipView(props: {
     }
     return { target: best.dataset.lane!, dy: best.getBoundingClientRect().top - ownTop };
   };
-  // The one place that decides where a drag lands: snapped to a frame, then stopped at the walls.
+  // The one place that decides where a drag lands: caught by the magnet or snapped to a frame, then stopped at the walls.
   const frame = Math.round(1e6 / fps);
-  // `limited` is true when the pointer asked for more than the wall allows (turns the frame red).
-  const resolve = (mode: Mode, dx: number, target: string = props.ownTrackId): { start: number; end: number; limited: boolean } => {
+  // `limited` is true when the pointer asked for more than the wall allows (turns the frame red); `snap` is the line the magnet caught.
+  const resolve = (mode: Mode, dx: number, target: string = props.ownTrackId, alt = false): { start: number; end: number; limited: boolean; snap: number | null } => {
     const dUs = Math.round((dx / pps) * 1e6);
     const clipEnd = clip.start + clip.duration;
+    // The magnet looks at the points of the clip that are moving: both ends of a clip, the one edge being trimmed.
+    const magnet = (want: number, offsets: number[]) => {
+      const hit = alt ? null : trySnap(want, offsets, [clip.id], pps);
+      return hit ? { at: hit.start, line: hit.target } : { at: want, line: null as number | null };
+    };
     if (mode === 'move' && target !== props.ownTrackId) {
       // Another lane: its clips, not this lane's, are the neighbours.
       const clips = target.startsWith('new-') ? [] : props.allTracks.find((t) => t.id === target)?.clips ?? [];
-      const want = snapToFrame(clip.start + dUs, fps);
-      const start = nearestFree(clips, want, clip.duration);
-      return { start, end: start + clip.duration, limited: start !== want };
+      const m = magnet(snapToFrame(clip.start + dUs, fps), [0, clip.duration]);
+      const start = nearestFree(clips, m.at, clip.duration);
+      return { start, end: start + clip.duration, limited: start !== m.at, snap: start === m.at ? m.line : null };
     }
     if (mode === 'move') {
       const hi = Math.max(limits.prevEnd, limits.nextStart - clip.duration);
-      const want = snapToFrame(clip.start + dUs, fps);
-      const start = Math.min(Math.max(want, limits.prevEnd), hi);
-      return { start, end: start + clip.duration, limited: want !== start };
+      const m = magnet(snapToFrame(clip.start + dUs, fps), [0, clip.duration]);
+      const start = Math.min(Math.max(m.at, limits.prevEnd), hi);
+      return { start, end: start + clip.duration, limited: m.at !== start, snap: m.at === start ? m.line : null };
     }
     if (mode === 'trimStart') {
-      const want = snapToFrame(clip.start + dUs, fps);
-      const start = Math.min(Math.max(want, limits.minTrimStart), clipEnd - frame);
-      return { start, end: clipEnd, limited: want !== start };
+      const m = magnet(snapToFrame(clip.start + dUs, fps), [0]);
+      const start = Math.min(Math.max(m.at, limits.minTrimStart), clipEnd - frame);
+      return { start, end: clipEnd, limited: m.at !== start, snap: m.at === start ? m.line : null };
     }
-    const want = snapToFrame(clipEnd + dUs, fps);
-    const to = Math.max(Math.min(want, limits.maxTrimEnd), clip.start + frame);
-    return { start: clip.start, end: to, limited: want !== to };
+    const m = magnet(snapToFrame(clipEnd + dUs, fps), [0]);
+    const to = Math.max(Math.min(m.at, limits.maxTrimEnd), clip.start + frame);
+    return { start: clip.start, end: to, limited: m.at !== to, snap: m.at === to ? m.line : null };
   };
   const end = (e: PointerEvent<HTMLElement>) => {
     const d = drag.current;
     drag.current = null;
     setLive(null);
+    props.onGuide(null);
     if (!d?.moved) return;
     props.onLaneHint(null);
     const target = d.mode === 'move' ? pickLane(e.clientY).target : undefined;
-    const r = resolve(d.mode, (e.clientX - d.startX) * (rtl ? -1 : 1), target);
+    const r = resolve(d.mode, (e.clientX - d.startX) * (rtl ? -1 : 1), target, e.altKey);
     if (d.mode === 'move') props.onMoveTo(r.start, target!);
     else if (d.mode === 'trimStart') props.onTrim('start', r.start);
     else props.onTrim('end', r.end);
   };
 
   const r = live
-    ? resolve(live.mode, live.dx, live.target)
+    ? resolve(live.mode, live.dx, live.target, live.alt)
     : edgeOverride
-      ? { start: edgeOverride.edge === 'start' ? edgeOverride.to : clip.start, end: edgeOverride.edge === 'end' ? edgeOverride.to : clip.start + clip.duration, limited: edgeOverride.limited }
+      ? { start: edgeOverride.edge === 'start' ? edgeOverride.to : clip.start, end: edgeOverride.edge === 'end' ? edgeOverride.to : clip.start + clip.duration, limited: edgeOverride.limited, snap: null }
       : null;
   const hot = r?.limited ?? false; // at a wall: the blue frame turns red
   const left = ((r?.start ?? clip.start) / 1e6) * pps;
@@ -643,6 +692,7 @@ function Joint(props: {
   b: Clip;
   pps: number;
   fps: number;
+  onGuide(t: number | null): void;
   roomA: { before: number; after: number };
   roomB: { before: number; after: number };
   live: { to: number; limited: boolean } | null;
@@ -656,12 +706,14 @@ function Joint(props: {
   const cut = a.start + a.duration;
 
   // The cut stops where either clip would run out of media, or shrink below one frame.
-  const resolve = (dx: number) => {
-    const want = snapToFrame(cut + Math.round((dx / pps) * 1e6), fps);
+  const resolve = (dx: number, alt = false) => {
+    const framed = snapToFrame(cut + Math.round((dx / pps) * 1e6), fps);
+    const hit = alt ? null : trySnap(framed, [0], [a.id, b.id], pps);
+    const want = hit ? hit.start : framed;
     const lo = Math.max(a.start + frame, cut - roomB.before);
     const hi = Math.max(lo, Math.min(b.start + b.duration - frame, cut + roomA.after));
     const to = Math.min(Math.max(want, lo), hi);
-    return { to, limited: want !== to };
+    return { to, limited: want !== to, snap: hit && to === want ? hit.target : null };
   };
 
   return (
@@ -669,15 +721,21 @@ function Joint(props: {
       data-joint={`${a.id}:${b.id}`}
       data-tip={T.moveCut}
       onPointerDown={(e) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); startX.current = e.clientX; }}
-      onPointerMove={(e) => { if (startX.current !== null) props.onLive({ leftId: a.id, rightId: b.id, ...resolve((e.clientX - startX.current) * (rtl ? -1 : 1)) }); }}
+      onPointerMove={(e) => {
+        if (startX.current === null) return;
+        const { to, limited, snap } = resolve((e.clientX - startX.current) * (rtl ? -1 : 1), e.altKey);
+        props.onLive({ leftId: a.id, rightId: b.id, to, limited });
+        props.onGuide(snap);
+      }}
       onPointerUp={(e) => {
         if (startX.current === null) return;
-        const { to } = resolve((e.clientX - startX.current) * (rtl ? -1 : 1));
+        const { to } = resolve((e.clientX - startX.current) * (rtl ? -1 : 1), e.altKey);
         startX.current = null;
         props.onLive(null);
+        props.onGuide(null);
         if (to !== cut) props.onCommit(a, b, to);
       }}
-      onPointerCancel={() => { startX.current = null; props.onLive(null); }}
+      onPointerCancel={() => { startX.current = null; props.onLive(null); props.onGuide(null); }}
       className={`absolute top-1/2 z-30 flex h-6 w-4 ${rtl ? 'translate-x-1/2' : '-translate-x-1/2'} -translate-y-1/2 cursor-col-resize touch-none items-center justify-center gap-[3px] rounded-full shadow-[0_0_0_2px_rgb(0_0_0/0.45)] ${live?.limited ? 'bg-crimson' : 'bg-white'}`}
       style={{ insetInlineStart: ((live?.to ?? cut) / 1e6) * pps }}
     >

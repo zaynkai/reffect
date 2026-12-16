@@ -1,3 +1,4 @@
+import { keepSizesOnResize } from './canvas';
 import { effectProblem, MAX_EFFECTS_PER_CLIP, paramsProblem } from './effect-check';
 import { fail, ok, type Result } from './errors';
 import type {
@@ -107,7 +108,7 @@ export function applyCommand(p: Project, cmd: Command): Result<Project> {
       if (!(s.width > 0 && s.height > 0 && s.fps > 0)) return fail('invalid-argument', 'width, height and fps must be > 0');
       if (!Number.isInteger(s.width) || !Number.isInteger(s.height) || s.width > 7680 || s.height > 7680) return fail('invalid-argument', 'width and height must be whole pixels, at most 7680');
       if (s.fps > 120) return fail('invalid-argument', 'fps must be at most 120');
-      return ok({ ...p, settings: s });
+      return ok({ ...keepSizesOnResize(p, p.settings, s), settings: s });
     }
 
     case 'addMedia': {

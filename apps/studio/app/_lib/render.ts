@@ -1,5 +1,6 @@
 import { effectTargets, filterString, resolveParams, type EffectInstance, type FramePlan, type Id } from '@reffect/engine';
 import { drawUpright, type PictureFrame, type VideoSource } from '@reffect/engine/host';
+import { displaySize } from '@reffect/engine/media';
 import { effects } from './effects';
 
 /** Two scratch canvases, reused: a picture is built here (keyed, filtered), then drawn through the clip's transform. */
@@ -101,6 +102,13 @@ function place(ctx: CanvasRenderingContext2D, t: Placed, width: number, height: 
 
 /** One video layer through its effects: straight to the canvas when it has none, otherwise via scratch canvases. */
 function drawVideo(ctx: CanvasRenderingContext2D, item: { frame: PictureFrame; source: VideoSource; stages: Stage[] }, width: number, height: number): void {
+  // The picture keeps its own proportions: as large as fits the frame, never stretched. The caller's transform then
+  // scales it (1 = that fitted size), so changing the canvas size never distorts a clip.
+  const { width: sw, height: sh } = displaySize(item.source.info);
+  const fit = Math.min(width / sw, height / sh);
+  ctx.translate(width / 2, height / 2);
+  ctx.scale((sw * fit) / width, (sh * fit) / height);
+  ctx.translate(-width / 2, -height / 2);
   const { stages } = item;
   const first = stages[0];
   if (!first) { drawUpright(ctx, item.frame, width, height, item.source.info.rotation, { clear: false }); return; }

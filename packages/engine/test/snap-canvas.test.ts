@@ -43,11 +43,11 @@ describe('changing the canvas size keeps sizes', () => {
     expect(t && t.transform.y * 1080).toBeCloseTo(-0.2 * 1920, 3);
   });
 
-  it('keeps a video clip the same size in pixels instead of stretching it', () => {
-    const before = containScale(1080, 1920, 1920, 1080); // a 1920x1080 clip in a 1080x1920 canvas: 0.5625 pixels per source pixel
+  it('leaves a video clip exactly as it is: its scale is relative to its own pixels, not to the canvas', () => {
+    const before = (basic().tracks[0]!.clips[0] as { transform: { scale: number } }).transform.scale;
     const r = applyCommand(basic(), wide);
-    const scale = r.ok ? (r.value.tracks[0]!.clips[0] as { transform: { scale: number } }).transform.scale : 0;
-    expect(containScale(1920, 1080, 1920, 1080) * scale).toBeCloseTo(before, 4);
+    const after = r.ok ? (r.value.tracks[0]!.clips[0] as { transform: { scale: number } }).transform.scale : 0;
+    expect(after).toBe(before);
   });
 
   it('does nothing when only the frame rate changes, and survives a round trip back', () => {

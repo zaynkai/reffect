@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import {
-  canRedo, canUndo, commit, commitAll, createEffectInstance, createHistory, createProject, effectTargets, findClip, IDENTITY_TRANSFORM,
+  canRedo, canUndo, commit, commitAll, containScale, createEffectInstance, createHistory, createProject, effectTargets, findClip, IDENTITY_TRANSFORM,
   planAudio, projectDuration, redo, seconds, snapToFrame, undo,
   type AudioClip, type Clip, type Command, type History, type Id, type Project, type TextClip, type Us, type VideoClip,
 } from '@reffect/engine';
@@ -44,6 +44,11 @@ function readSnap(): SnapSettings {
       strength: typeof v.strength === 'number' && v.strength >= 2 && v.strength <= 30 ? v.strength : DEFAULT_SNAP.strength,
     };
   } catch { return DEFAULT_SNAP; }
+}
+
+/** The scale that makes a new video clip just fit the canvas: a clip's scale is relative to its own pixels (1 = actual size). */
+function fitScaleFor(p: Project, media: { width: number | null; height: number | null }): number {
+  return media.width && media.height ? containScale(p.settings.width, p.settings.height, media.width, media.height) : 1;
 }
 
 export const ZOOM_MIN = 12;
@@ -283,7 +288,7 @@ export const useStudio = create<StudioState>((set, get) => {
       const start = Math.max(0, ...clips.map((c) => c.start + c.duration)); // always next to what is already there
       const clip: VideoClip | AudioClip = kind === 'audio'
         ? { id: newId(), kind: 'audio', mediaId, start, duration: d, sourceStart: 0, speed: 1, volume: 1 }
-        : { id: newId(), kind: 'video', mediaId, start, duration: d, sourceStart: 0, speed: 1, volume: 1, transform: IDENTITY_TRANSFORM };
+        : { id: newId(), kind: 'video', mediaId, start, duration: d, sourceStart: 0, speed: 1, volume: 1, transform: { ...IDENTITY_TRANSFORM, scale: fitScaleFor(get().history.present, media) } };
       const cmds: Command[] = [...(track ? [] : [{ type: 'addTrack', trackId, kind } as const]), { type: 'addClip', trackId, clip }];
       if (get().run(cmds)) set({ selection: [clip.id], playhead: start });
     },

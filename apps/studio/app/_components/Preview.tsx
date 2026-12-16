@@ -1,6 +1,6 @@
 'use client';
 
-import { containScale, findClip, planFrame, projectDuration, type Project } from '@reffect/engine';
+import { findClip, planFrame, projectDuration, type Project } from '@reffect/engine';
 import { acquireRenderer, type Renderer, type RendererKind } from '@reffect/engine/host';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { frameStats, reportRenderer } from '../_lib/diagnostics';
@@ -130,10 +130,9 @@ export function Preview({ className = '' }: { className?: string }) {
 
   // The box, in percent of the picture so it follows any preview size.
   const now = target ? { ...target.transform, ...(live ?? {}) } : null;
-  // A video is drawn as large as fits the frame without stretching, so its box is that picture, not the whole frame.
+  // A video is drawn at its own size (scale 1 = its pixels), so its box is that picture, not the whole frame.
   const media = target?.kind === 'video' ? project.media[target.mediaId] : undefined;
-  const fit = media?.width && media.height ? containScale(cw, ch, media.width, media.height) : null;
-  const size = target?.kind === 'text' ? textBox(target.text, { ...target.style, size: live?.size ?? target.style.size }, ch) : fit && media?.width && media.height ? { w: media.width * fit, h: media.height * fit } : { w: cw, h: ch };
+  const size = target?.kind === 'text' ? textBox(target.text, { ...target.style, size: live?.size ?? target.style.size }, ch) : media?.width && media.height ? { w: (media.width / project.settings.width) * cw, h: (media.height / project.settings.height) * ch } : { w: cw, h: ch };
   const box = now ? { cx: (0.5 + (now.x ?? 0)) * 100, cy: (0.5 + (now.y ?? 0)) * 100, w: ((size.w * (now.scale ?? 1)) / cw) * 100, h: ((size.h * (now.scale ?? 1)) / ch) * 100 } : null;
   const outside = !!now && (Math.abs(now.x ?? 0) > 0.5 || Math.abs(now.y ?? 0) > 0.5);
 

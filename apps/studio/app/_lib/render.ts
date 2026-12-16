@@ -101,13 +101,13 @@ function place(ctx: CanvasRenderingContext2D, t: Placed, width: number, height: 
 }
 
 /** One video layer through its effects: straight to the canvas when it has none, otherwise via scratch canvases. */
-function drawVideo(ctx: CanvasRenderingContext2D, item: { frame: PictureFrame; source: VideoSource; stages: Stage[] }, width: number, height: number): void {
-  // The picture keeps its own proportions: as large as fits the frame, never stretched. The caller's transform then
-  // scales it (1 = that fitted size), so changing the canvas size never distorts a clip.
+function drawVideo(ctx: CanvasRenderingContext2D, item: { frame: PictureFrame; source: VideoSource; stages: Stage[] }, width: number, height: number, projectW: number, projectH: number): void {
+  // The picture keeps its own proportions and its own size: scale 1 is one video pixel per project pixel, whatever the
+  // canvas is, so changing the canvas size never stretches or resizes a clip. (width/height is the buffer drawn to,
+  // which can be smaller than the project during preview.)
   const { width: sw, height: sh } = displaySize(item.source.info);
-  const fit = Math.min(width / sw, height / sh);
   ctx.translate(width / 2, height / 2);
-  ctx.scale((sw * fit) / width, (sh * fit) / height);
+  ctx.scale(sw / projectW, sh / projectH);
   ctx.translate(-width / 2, -height / 2);
   const { stages } = item;
   const first = stages[0];
@@ -169,7 +169,7 @@ export async function renderPlan(
     ctx.save();
     if (item.kind === 'video') {
       place(ctx, item.transform, width, height);
-      drawVideo(ctx, item, width, height);
+      drawVideo(ctx, item, width, height, plan.width, plan.height);
     } else {
       const { text, style, transform } = item.layer;
       place(ctx, transform, width, height);

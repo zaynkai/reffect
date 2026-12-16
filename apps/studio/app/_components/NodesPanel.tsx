@@ -242,24 +242,25 @@ export function NodesPanel() {
   const labelOf = (c: Clip) => (c.kind === 'text' ? c.text : c.kind === 'effect' ? c.effect : project.media[c.mediaId]?.name ?? '');
 
   // Sizes are shown in pixels of the project's canvas; the project stores fractions so it survives a change of canvas size.
-  // A picture is drawn as large as fits the canvas without stretching; its scale is relative to that. Sizes are shown in canvas pixels.
+  // A video's scale is relative to its own pixels (1 = actual size), so the size shown is its real size in canvas pixels
+  // and does not change when the canvas does. Fit and Fill pick the scale that matches the canvas right now.
   const mw = media?.width ?? 0;
   const mh = media?.height ?? 0;
-  const base = mw && mh ? containScale(width, height, mw, mh) : 0;
-  const fitW = base ? mw * base : width;
-  const fitH = base ? mh * base : height;
-  const fillScale = base ? Math.max(width / mw, height / mh) / base : 1;
+  const natW = mw || width;
+  const natH = mh || height;
+  const fitScale = mw && mh ? containScale(width, height, mw, mh) : 1;
+  const fillScale = mw && mh ? Math.max(width / mw, height / mh) : 1;
 
   const transformFields = (t: { x: number; y: number; scale: number; rotation: number; opacity: number }, withSize: boolean) => (
     <>
       {withSize && (
         <>
-          <NumberField label={T.fieldWidth} value={t.scale * fitW} min={fitW * 0.1} max={fitW * 4} unit="px" slider onCommit={(v) => patch({ transform: { scale: v / fitW } })} />
-          <ReadOut label={T.fieldHeight} value={`${Math.round(t.scale * fitH)} px`} />
+          <NumberField label={T.fieldWidth} value={t.scale * natW} min={natW * 0.05} max={natW * 4} unit="px" slider onCommit={(v) => patch({ transform: { scale: v / natW } })} />
+          <ReadOut label={T.fieldHeight} value={`${Math.round(t.scale * natH)} px`} />
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-fg-muted">{T.fieldCanvasSize}</span>
             <div className="flex items-center gap-1">
-              <button type="button" onClick={() => patch({ transform: { scale: 1 } })} className={`${pillSecondary} h-8 px-3 text-xs`}>{T.fitCanvas}</button>
+              <button type="button" onClick={() => patch({ transform: { scale: fitScale } })} className={`${pillSecondary} h-8 px-3 text-xs`}>{T.fitCanvas}</button>
               <button type="button" onClick={() => patch({ transform: { scale: fillScale } })} className={`${pillSecondary} h-8 px-3 text-xs`}>{T.fillCanvas}</button>
             </div>
           </div>

@@ -1,6 +1,8 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { createBlankProject, deleteProject } from '../_lib/storage';
 import { DEFAULT_PROJECT_NAME, T } from '../_lib/strings';
 import { selectProject, useStudio } from '../_state/studio';
 import { ConfirmModal } from './ConfirmModal';
@@ -19,7 +21,8 @@ export function ProjectName() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [pinned, setPinned] = useState(false); // this component opened the menu
-  const [confirm, setConfirm] = useState<'new' | 'delete' | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const router = useRouter();
   const more = useRef<HTMLButtonElement>(null);
   const cancelled = useRef(false);
 
@@ -41,9 +44,9 @@ export function ProjectName() {
     const { openMenu: open } = useStudio.getState();
     open(document.documentElement.dir === 'rtl' ? r.right : r.left, r.bottom + 4, [
       { label: T.renameProject, onSelect: start },
-      { label: T.newProject, onSelect: () => setConfirm('new') },
+      { label: T.newProject, onSelect: () => { void createBlankProject().then((id) => router.push(`/project/${id}`)); } }, // the current project is saved on the way out
       'separator',
-      { label: T.deleteProject, danger: true, onSelect: () => setConfirm('delete') },
+      { label: T.deleteProject, danger: true, onSelect: () => setConfirmDelete(true) },
     ]);
   };
 
@@ -87,8 +90,20 @@ export function ProjectName() {
         </button>
       </div>
 
-      {confirm === 'delete' && <ConfirmModal danger title={T.confirmDeleteTitle} body={T.confirmDeleteBody} confirmLabel={T.confirmDelete} onConfirm={() => useStudio.getState().resetProject()} onClose={() => setConfirm(null)} />}
-      {confirm === 'new' && <ConfirmModal title={T.confirmNewTitle} body={T.confirmNewBody} confirmLabel={T.newProject} onConfirm={() => useStudio.getState().resetProject()} onClose={() => setConfirm(null)} />}
+      {confirmDelete && (
+        <ConfirmModal
+          danger
+          title={T.confirmDeleteTitle}
+          body={T.confirmDeleteBody}
+          confirmLabel={T.confirmDelete}
+          onClose={() => setConfirmDelete(false)}
+          onConfirm={async () => {
+            const id = useStudio.getState().discardProject(); // leave first, so it is not saved again on the way out
+            if (id) await deleteProject(id);
+            router.replace('/');
+          }}
+        />
+      )}
     </>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { collectDiagnostics, readLiveMetrics, type DiagnosticsReport } from '../_lib/diagnostics';
+import { canLinkMedia, readMediaMode, writeMediaMode, type MediaMode } from '../_lib/storage';
 import { DEFAULT_PROJECT_NAME, LOCALES, setLocale, T, useLocale, type Locale } from '../_lib/strings';
 import { selectProject, useStudio } from '../_state/studio';
 import { CheckIcon, SettingsIcon } from './Icons';
@@ -138,9 +139,33 @@ function SettingsModal({ onClose }: { onClose(): void }) {
           </div>
         </section>
 
+        <MediaStorageSection />
+
         <DiagnosticsSection />
       </div>
     </Modal>
+  );
+}
+
+/** Whether new media is copied into the browser (opens by itself every time) or linked to the original file (takes no space). */
+function MediaStorageSection() {
+  const [mode, setMode] = useState<MediaMode>('copy');
+  const [canLink, setCanLink] = useState(false);
+  useEffect(() => { setMode(readMediaMode()); setCanLink(canLinkMedia()); }, []); // browser-only values, read after the first render
+  const choose = (m: MediaMode) => { writeMediaMode(m); setMode(m); };
+  const option = (m: MediaMode, label: string, disabled = false) => (
+    <label className={`flex items-center gap-2 text-xs ${disabled ? 'text-fg-subtle' : 'text-fg'}`}>
+      <input type="radio" name="media-storage" checked={mode === m} disabled={disabled} onChange={() => choose(m)} className="accent-cyan" />
+      {label}
+    </label>
+  );
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className={sectionLabel}>{T.mediaStorage}</h3>
+      {option('copy', T.mediaStorageCopy)}
+      {option('link', T.mediaStorageLink, !canLink)}
+      <p className="text-fg-subtle text-[11px]">{canLink ? T.mediaStorageHint : `${T.mediaStorageHint} ${T.mediaStorageLinkUnavailable}`}</p>
+    </section>
   );
 }
 

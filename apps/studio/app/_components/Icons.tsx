@@ -40,6 +40,7 @@ export const ChevronUpIcon = icon(<path d="m6 15 6-6 6 6" />);
 export const ChevronDownIcon = icon(<path d="m6 9 6 6 6-6" />);
 export const MoreIcon = icon(<><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></>);
 export const RippleIcon = icon(<><path d="m7 8-4 4 4 4" /><path d="m17 8 4 4-4 4" /><path d="M3 12h18" /></>);
+export const ArrowStartIcon = icon(<><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></>);
 export const CheckIcon = icon(<path d="m5 12 5 5L20 7" />);
 export const XIcon = icon(<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>);
 export const AlignStartIcon = icon(<><path d="M4 6h16" /><path d="M4 12h10" /><path d="M4 18h13" /></>);

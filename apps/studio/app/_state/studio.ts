@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import {
-  canRedo, canUndo, commit, commitAll, containScale, createEffectInstance, createHistory, createProject, effectTargets, findClip, IDENTITY_TRANSFORM,
+  canRedo, canUndo, commit, commitAll, containScale, createEffectInstance, createHistory, createProject, effectTargets, findClip, IDENTITY_TRANSFORM, migrateProject,
   planAudio, projectDuration, redo, seconds, snapToFrame, undo,
   type AudioClip, type Clip, type Command, type History, type Id, type Project, type TextClip, type Us, type VideoClip,
 } from '@reffect/engine';
@@ -10,6 +10,7 @@ import { computePeaks, decodeAudio, player } from '../_lib/audio';
 import { DEFAULT_FONT } from '../_lib/fonts';
 import { effects } from '../_lib/effects';
 import { newId } from '../_lib/id';
+import { getMedia, getProject, handleAccess, mediaKey, putMedia, readMediaMode, requestPersistence, saveProject, type Picked } from '../_lib/storage';
 import { DEFAULT_PROJECT_NAME, T } from '../_lib/strings';
 
 export type ClipPatch = Extract<Command, { type: 'updateClip' }>['patch'];
@@ -93,8 +94,24 @@ interface StudioState {
   busy: boolean;
   playing: boolean;
   toast: string | null;
+  /** The saved project being edited (null outside the editor) and how opening it went. */
+  projectId: string | null;
+  loadState: 'idle' | 'loading' | 'ready' | 'notfound';
+  /** Media that could not be opened by itself: the browser wants permission again, or the file has to be located. */
+  missing: Record<Id, 'permission' | 'missing'>;
+  saveState: 'idle' | 'saving' | 'saved' | 'error';
 
-  importFiles(files: File[]): Promise<void>;
+  /** `handles[i]` is the picker's handle for `files[i]`, when there is one (lets the project link to the original). */
+  importFiles(files: File[], handles?: (FileSystemFileHandle | undefined)[]): Promise<void>;
+  openProject(id: string): Promise<void>;
+  /** Saves and leaves the project: its media are closed. */
+  closeProject(): Promise<void>;
+  /** Leaves the project without saving it (it is being deleted). Returns its id. */
+  discardProject(): string | null;
+  flushSave(): Promise<void>;
+  relinkMedia(mediaId: Id, picked: Picked): Promise<void>;
+  /** Asks the browser again for the linked files it forgot permission for. Must run inside a click. */
+  allowLinkedAccess(): Promise<void>;
   addMediaToTimeline(mediaId: Id): void;
   setDragMedia(id: Id | null): void;
   setDraftName(name: string): void;
@@ -133,8 +150,6 @@ interface StudioState {
   deleteSelected(ripple?: boolean): void;
   toggleRipple(): void;
   setSnap(patch: Partial<SnapSettings>): void;
-  /** Closes the project and starts an empty one. The studio does not keep projects yet, so this is also how a project is deleted. */
-  resetProject(): void;
   toggleFocus(): void;
   zoom(factor: number): void;
   showToast(message: string): void;
@@ -157,6 +172,114 @@ export const useStudio = create<StudioState>((set, get) => {
     player.start(planAudio(s.history.present), s.audio, s.playhead);
   };
 
+  // ---- saving and opening projects (see _lib/storage.ts)
+  let session = 0; // bumped on every open and close, so a slow load that is no longer wanted can tell
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let createdAt = Date.now();
+  let posterBlob: Blob | null = null;
+
+  const scheduleSave = () => {
+    if (!get().projectId || get().loadState !== 'ready') return;
+    set({ saveState: 'saving' });
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void saveNow(), 800);
+  };
+
+  /** Takes what it saves right now (before the first await), so it is safe to close the project straight after calling it. */
+  async function saveNow() {
+    clearTimeout(saveTimer);
+    const s = get();
+    const id = s.projectId;
+    if (!id || s.loadState !== 'ready') return;
+    const p = s.history.present;
+    const poster = posterBlob;
+    const created = createdAt;
+    try {
+      await saveProject({ id, name: p.name, createdAt: created, updatedAt: Date.now(), durationUs: projectDuration(p), poster, project: p });
+      if (get().projectId === id) set({ saveState: 'saved' });
+    } catch {
+      if (get().projectId === id) set({ saveState: 'error' });
+    }
+  }
+
+  /** The projects page shows the first video frame: made once, from the first video that opens. */
+  async function ensurePoster(source: VideoSource, mine: number) {
+    if (posterBlob) return;
+    try {
+      const list = await source.thumbnails({ everyUs: source.info.durationUs + 1, width: 360 });
+      if (mine === session && !posterBlob && list[0]) { posterBlob = list[0].blob; scheduleSave(); }
+    } catch { /* a missing picture is only decoration */ }
+  }
+
+  /** Closes everything opened for the current project (not the project itself). */
+  function clearMedia() {
+    const s = get();
+    if (s.playing) s.pause();
+    for (const src of Object.values(s.sources)) src.dispose();
+    for (const list of Object.values(s.thumbs)) for (const t of list) URL.revokeObjectURL(t.url);
+    set({ sources: {}, thumbs: {}, audio: {}, peaks: {}, missing: {}, playhead: 0, selection: [], menu: null, focus: false });
+  }
+
+  /** Opens a file for a media item the project already has, and keeps it. */
+  async function attach(mediaId: Id, file: File, mine = session) {
+    const m = get().history.present.media[mediaId];
+    if (!m) return;
+    let source: VideoSource | null = null;
+    if (m.kind !== 'audio') {
+      const opened = await openVideoSource(await file.arrayBuffer(), { prefetch: 12, cacheSize: 28 });
+      if (!opened.ok) throw new Error(opened.error.message);
+      source = opened.value;
+    }
+    const decoded = await decodeAudio(file);
+    if (mine !== session) { source?.dispose(); return; }
+    const buffer = decoded.buffer;
+    set((s) => {
+      const { [mediaId]: _gone, ...missing } = s.missing;
+      return {
+        missing,
+        sources: source ? { ...s.sources, [mediaId]: source } : s.sources,
+        audio: buffer ? { ...s.audio, [mediaId]: buffer } : s.audio,
+        peaks: buffer ? { ...s.peaks, [mediaId]: computePeaks(buffer) } : s.peaks,
+      };
+    });
+    if (source) { void makeThumbs(mediaId, source); void ensurePoster(source, mine); }
+  }
+
+  /** Brings one media file of a saved project back from storage, or records why it could not be. */
+  async function revive(projectId: string, mediaId: Id, mine: number) {
+    const mark = (why: 'permission' | 'missing') => { if (mine === session) set((s) => ({ missing: { ...s.missing, [mediaId]: why } })); };
+    try {
+      const rec = await getMedia(projectId, mediaId);
+      if (!rec) return mark('missing');
+      let file: File;
+      if (rec.mode === 'copy' && rec.blob) {
+        file = new File([rec.blob], rec.name, { type: rec.type });
+      } else if (rec.mode === 'link' && rec.handle) {
+        if (!(await handleAccess(rec.handle, false))) return mark('permission');
+        file = await rec.handle.getFile();
+      } else {
+        return mark('missing');
+      }
+      await attach(mediaId, file, mine);
+    } catch {
+      mark('missing');
+    }
+  }
+
+  /** Keeps a copy of the file in the browser, or a link to the original when that is the choice and the browser allows it. */
+  async function persistMedia(projectId: string, mediaId: Id, file: File, handle?: FileSystemFileHandle) {
+    const base = { key: mediaKey(projectId, mediaId), projectId, mediaId, name: file.name, size: file.size, type: file.type };
+    try {
+      void requestPersistence();
+      if (handle && readMediaMode() === 'link') {
+        try { await putMedia({ ...base, mode: 'link', handle }); return; } catch { /* a handle cannot be stored here: keep a copy instead */ }
+      }
+      await putMedia({ ...base, mode: 'copy', blob: file });
+    } catch {
+      get().showToast(T.mediaNotKept); // usually: the browser's storage is full
+    }
+  }
+
   const apply = (history: History) => {
     const { selection, playhead } = get();
     const p = history.present;
@@ -166,6 +289,7 @@ export const useStudio = create<StudioState>((set, get) => {
       playhead: clampTime(p, playhead),
     });
     if (get().playing) startAudio(); // an edit made while playing changes what is heard from the next instant
+    scheduleSave();
   };
 
   /** Puts copies of the clips down so the earliest starts at `at`, keeping their spacing, tracks and every detail. */
@@ -213,6 +337,10 @@ export const useStudio = create<StudioState>((set, get) => {
     muteAll: false,
     ripple: readRipple(),
     snap: readSnap(),
+    projectId: null,
+    loadState: 'idle',
+    missing: {},
+    saveState: 'idle',
     focus: false,
     clipboard: null,
     menu: null,
@@ -233,10 +361,10 @@ export const useStudio = create<StudioState>((set, get) => {
       return true;
     },
 
-    async importFiles(files) {
+    async importFiles(files, handles) {
       set({ busy: true });
       try {
-        for (const file of files) {
+        for (const [index, file] of files.entries()) {
           const audioOnly = file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i.test(file.name);
           const mediaId = newId();
           let source: VideoSource | null = null;
@@ -267,7 +395,9 @@ export const useStudio = create<StudioState>((set, get) => {
             audio: buffer ? { ...s.audio, [mediaId]: buffer } : s.audio,
             peaks: buffer ? { ...s.peaks, [mediaId]: computePeaks(buffer) } : s.peaks,
           }));
-          if (source) void makeThumbs(mediaId, source);
+          if (source) { void makeThumbs(mediaId, source); void ensurePoster(source, session); }
+          const pid = get().projectId;
+          if (pid) await persistMedia(pid, mediaId, file, handles?.[index]);
         }
       } finally {
         set({ busy: false });
@@ -503,15 +633,67 @@ export const useStudio = create<StudioState>((set, get) => {
       try { localStorage.setItem(SNAP_KEY, JSON.stringify(next)); } catch { /* the choice still holds for this visit */ }
     },
 
-    resetProject() {
-      const s = get();
-      if (s.playing) s.pause();
-      for (const src of Object.values(s.sources)) src.dispose();
-      for (const list of Object.values(s.thumbs)) for (const t of list) URL.revokeObjectURL(t.url);
-      set({
-        history: createHistory(createProject({ id: newId(), name: DEFAULT_PROJECT_NAME })),
-        sources: {}, thumbs: {}, audio: {}, peaks: {}, playhead: 0, selection: [], menu: null, draftName: '', focus: false,
-      });
+    async openProject(id) {
+      const mine = ++session;
+      clearTimeout(saveTimer);
+      clearMedia();
+      set({ loadState: 'loading', projectId: null, saveState: 'idle' });
+      const rec = await getProject(id).catch(() => undefined);
+      if (mine !== session) return;
+      const migrated = rec ? migrateProject(rec.project) : null;
+      if (!rec || !migrated?.ok) {
+        set({ loadState: 'notfound' });
+        if (migrated && !migrated.ok) get().showToast(migrated.error.message);
+        return;
+      }
+      createdAt = rec.createdAt;
+      posterBlob = rec.poster;
+      set({ history: createHistory(migrated.value), projectId: id, loadState: 'ready', saveState: 'saved', draftName: '' });
+      for (const m of Object.values(migrated.value.media)) {
+        if (mine !== session) return;
+        await revive(id, m.id, mine);
+      }
+    },
+
+    async closeProject() {
+      const saving = saveNow();
+      session++;
+      clearMedia();
+      set({ projectId: null, loadState: 'idle' });
+      await saving;
+    },
+
+    discardProject() {
+      const id = get().projectId;
+      session++;
+      clearTimeout(saveTimer);
+      clearMedia();
+      set({ projectId: null, loadState: 'idle' });
+      return id;
+    },
+
+    flushSave() { return saveNow(); },
+
+    async relinkMedia(mediaId, { file, handle }) {
+      const pid = get().projectId;
+      if (!pid) return;
+      try {
+        await attach(mediaId, file);
+        await persistMedia(pid, mediaId, file, handle);
+      } catch (e) {
+        get().showToast(`${file.name}: ${e instanceof Error ? e.message : T.audioUnreadable}`);
+      }
+    },
+
+    async allowLinkedAccess() {
+      const pid = get().projectId;
+      if (!pid) return;
+      for (const [mediaId, why] of Object.entries(get().missing)) {
+        if (why !== 'permission') continue;
+        const rec = await getMedia(pid, mediaId);
+        if (!rec?.handle || !(await handleAccess(rec.handle, true))) continue;
+        try { await attach(mediaId, await rec.handle.getFile()); } catch { /* stays in the list */ }
+      }
     },
 
     toggleFocus() { set((s) => ({ focus: !s.focus })); },

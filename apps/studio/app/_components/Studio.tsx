@@ -1,11 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { selectProject, useStudio } from '../_state/studio';
 import { EmptyState } from './EmptyState';
 import { ContextMenu } from './ContextMenu';
 import { ResizeHandle } from './ResizeHandle';
 import { TooltipLayer } from './Tooltip';
+import { pickMedia, readMediaMode } from '../_lib/storage';
 import { DEFAULT_PROJECT_NAME, LOCALES, T, useLocale } from '../_lib/strings';
 import { SidePanel, type PanelId } from './SidePanels';
 import { Preview } from './Preview';
@@ -25,7 +27,7 @@ const MIN_PREVIEW_H = 220;
 const CHROME_H = 36 + 8 * 4; // top bar, gutters and outer padding
 const LAYOUT_KEY = 'reffect.studio.layout';
 
-export default function Studio() {
+function Editor() {
   const toast = useStudio((s) => s.toast);
   const importFiles = useStudio((s) => s.importFiles);
   const hasMedia = useStudio((s) => Object.keys(selectProject(s).media).length > 0);
@@ -128,7 +130,14 @@ export default function Studio() {
     if (files.length) void importFiles(files);
   };
 
-  const chooseFiles = () => fileInput.current?.click();
+  const chooseFiles = () => {
+    if (readMediaMode() === 'link') {
+      // The browser's own picker, so the project can link to the original files instead of copying them.
+      void pickMedia(true).then((picked) => { if (picked.length) void importFiles(picked.map((p) => p.file), picked.map((p) => p.handle)); });
+      return;
+    }
+    fileInput.current?.click();
+  };
 
   return (
     <div
@@ -172,6 +181,44 @@ export default function Studio() {
           {toast}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Opens the saved project from the address, keeps it saved while it is open, and shows the editor once it is loaded. */
+export default function Studio({ projectId }: { projectId: string }) {
+  const loadState = useStudio((s) => s.loadState);
+  const locale = useLocale();
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = LOCALES[locale].dir;
+  }, [locale]);
+
+  useEffect(() => {
+    void useStudio.getState().openProject(projectId);
+    // A hidden tab may never come back, so save at that moment too.
+    const hide = () => { if (document.visibilityState === 'hidden') void useStudio.getState().flushSave(); };
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', hide);
+    return () => {
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('pagehide', hide);
+      void useStudio.getState().closeProject();
+    };
+  }, [projectId]);
+
+  if (loadState === 'ready') return <Editor />;
+  return (
+    <div className="bg-canvas text-fg-muted flex h-dvh flex-col items-center justify-center gap-4 text-sm">
+      {loadState === 'notfound' ? (
+        <>
+          <p>{T.projectNotFound}</p>
+          <Link href="/" className="text-fg underline">{T.projectsTitle}</Link>
+        </>
+      ) : (
+        <p>{T.projectOpening}</p>
+      )}
+      <TooltipLayer />
     </div>
   );
 }

@@ -33,14 +33,13 @@ describe('changing the canvas size keeps sizes', () => {
   const withText = () => build({ type: 'addTrack', trackId: 't1', kind: 'text' }, { type: 'addClip', trackId: 't1', clip: text() });
   const wide = { type: 'setSettings', settings: { width: 1920, height: 1080 } } as const;
 
-  it('keeps text the same size in pixels', () => {
+  it('keeps text the same size in pixels and in the same place in the frame', () => {
     const r = applyCommand(withText(), wide);
     const t = r.ok ? (r.value.tracks[0]!.clips[0] as TextClip) : null;
     expect(t && t.style.size * 1080).toBeCloseTo(0.05 * 1920, 3); // 96px before and after
     expect(t && t.style.shadow!.blur * 1080).toBeCloseTo(0.01 * 1920, 3);
     expect(t && t.style.stroke!.width * 1080).toBeCloseTo(0.004 * 1920, 3);
-    expect(t && t.transform.x * 1920).toBeCloseTo(0.1 * 1080, 3); // same distance from the centre in pixels
-    expect(t && t.transform.y * 1080).toBeCloseTo(-0.2 * 1920, 3);
+    expect(t?.transform).toMatchObject({ x: 0.1, y: -0.2 }); // the place in the frame stays: a caption near the bottom stays near the bottom
   });
 
   it('leaves a video clip exactly as it is: its scale is relative to its own pixels, not to the canvas', () => {
@@ -48,6 +47,14 @@ describe('changing the canvas size keeps sizes', () => {
     const r = applyCommand(basic(), wide);
     const after = r.ok ? (r.value.tracks[0]!.clips[0] as { transform: { scale: number } }).transform.scale : 0;
     expect(after).toBe(before);
+  });
+
+  it('keeps every clip at its place in the frame, so nothing leaves the picture', () => {
+    const p = basic();
+    const moved = applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { transform: { y: -0.25 } } });
+    if (!moved.ok) throw new Error('setup');
+    const r = applyCommand(moved.value, wide);
+    expect(r.ok && (r.value.tracks[0]!.clips[0] as { transform: { y: number } }).transform.y).toBe(-0.25);
   });
 
   it('does nothing when only the frame rate changes, and survives a round trip back', () => {

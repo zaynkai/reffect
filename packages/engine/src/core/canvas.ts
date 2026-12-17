@@ -6,25 +6,22 @@ const round = (n: number) => Math.round(n * 1e6) / 1e6;
 export const containScale = (frameW: number, frameH: number, sourceW: number, sourceH: number): number => Math.min(frameW / sourceW, frameH / sourceH);
 
 /**
- * Changes the canvas size without changing how big anything is: a clip keeps its distance from the centre in pixels,
- * text keeps its font size, outline and shadow in pixels. Nothing is stretched; to fill the new canvas the person
- * resizes the clip. A video's size needs no change: its scale is relative to its own pixels (1 = one video pixel
- * per canvas pixel), not to the canvas. Positions and text sizes are stored as fractions of the frame, so they are
- * what would otherwise grow or shrink with it.
+ * Changes the canvas size without changing how big anything is. Text keeps its font size, outline and shadow in
+ * pixels, and a video's scale is relative to its own pixels (1 = one video pixel per canvas pixel), so no size ever
+ * follows the canvas: nothing is stretched, and to fill a new canvas the person resizes the clip. Positions are
+ * different: they stay where they are in the frame (a caption near the bottom stays near the bottom), so an element
+ * never leaves the picture just because the canvas got shorter. Text sizes are stored as a fraction of the frame
+ * height, which is what needs rewriting here.
  */
 export function keepSizesOnResize(p: Project, from: Settings, to: Settings): Project {
   if (from.width === to.width && from.height === to.height) return p;
-  const kx = from.width / to.width;
   const ky = from.height / to.height;
-  const move = <T extends { x: number; y: number }>(t: T): T => ({ ...t, x: round(t.x * kx), y: round(t.y * ky) });
 
   const fix = (c: Clip): Clip => {
-    if (c.kind === 'video') return { ...c, transform: move(c.transform) };
     if (c.kind === 'text') {
       const s = c.style;
       return {
         ...c,
-        transform: move(c.transform),
         style: {
           ...s,
           size: round(s.size * ky),

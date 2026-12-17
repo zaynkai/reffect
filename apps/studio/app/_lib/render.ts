@@ -100,39 +100,48 @@ function place(ctx: CanvasRenderingContext2D, t: Placed, width: number, height: 
   ctx.globalAlpha = Math.min(1, Math.max(0, t.opacity));
 }
 
+/** The largest scratch canvas side: a picture at actual size can be bigger than the canvas it is placed on. */
+const MAX_SCRATCH = 8192;
+
 /** One video layer through its effects: straight to the canvas when it has none, otherwise via scratch canvases. */
-function drawVideo(ctx: CanvasRenderingContext2D, item: { frame: PictureFrame; source: VideoSource; stages: Stage[] }, width: number, height: number, projectW: number, projectH: number): void {
-  // The picture keeps its own proportions and its own size: scale 1 is one video pixel per project pixel, whatever the
-  // canvas is, so changing the canvas size never stretches or resizes a clip. (width/height is the buffer drawn to,
-  // which can be smaller than the project during preview.)
+function drawVideo(ctx: CanvasRenderingContext2D, item: { frame: PictureFrame; source: VideoSource; stages: Stage[] }, width: number, height: number, projectW: number): void {
+  // The picture is drawn at its own size and proportions: scale 1 is one video pixel per project pixel, whatever the canvas
+  // is, so changing the canvas size never stretches or resizes a clip. (width/height is the buffer drawn to, which can be
+  // smaller than the project during preview, so the picture is measured in buffer units: native size * buffer/project.)
   const { width: sw, height: sh } = displaySize(item.source.info);
-  ctx.translate(width / 2, height / 2);
-  ctx.scale(sw / projectW, sh / projectH);
-  ctx.translate(-width / 2, -height / 2);
+  const k = width / projectW;
+  const bw = sw * k;
+  const bh = sh * k;
+  const rotation = item.source.info.rotation;
   const { stages } = item;
   const first = stages[0];
-  if (!first) { drawUpright(ctx, item.frame, width, height, item.source.info.rotation, { clear: false }); return; }
+  if (!first) { drawUpright(ctx, item.frame, width, height, rotation, { clear: false, box: { w: bw } }); return; }
   if (stages.length === 1 && first.kind === 'filter') {
     ctx.filter = first.css; // the caller restores the context afterwards
-    drawUpright(ctx, item.frame, width, height, item.source.info.rotation, { clear: false });
+    drawUpright(ctx, item.frame, width, height, rotation, { clear: false, box: { w: bw } });
     return;
   }
-  let a = scratchCanvas(0, width, height);
-  let b = scratchCanvas(1, width, height);
+  // Effects that work on pixels run on a canvas as big as the picture (not the output), so nothing is cropped before the clip's own scale applies.
+  const cap = Math.min(1, MAX_SCRATCH / Math.max(bw, bh));
+  const cw = Math.max(1, Math.ceil(bw * cap));
+  const ch = Math.max(1, Math.ceil(bh * cap));
+  let a = scratchCanvas(0, cw, ch);
+  let b = scratchCanvas(1, cw, ch);
   const actx = a.getContext('2d', { willReadFrequently: true })!;
-  actx.clearRect(0, 0, width, height);
-  drawUpright(actx, item.frame, width, height, item.source.info.rotation, { clear: false });
+  actx.clearRect(0, 0, cw, ch);
+  drawUpright(actx, item.frame, cw, ch, rotation, { clear: false, box: { w: cw } });
+  const final = (): void => ctx.drawImage(a, 0, 0, cw, ch, (width - bw) / 2, (height - bh) / 2, bw, bh);
   for (const [i, stage] of stages.entries()) {
     if (stage.kind === 'key') { keyOut(a, stage.key); continue; }
     if (i === stages.length - 1) { ctx.filter = stage.css; break; } // the last filter is applied by the final draw below
     const bctx = b.getContext('2d', { willReadFrequently: true })!;
-    bctx.clearRect(0, 0, width, height);
+    bctx.clearRect(0, 0, cw, ch);
     bctx.filter = stage.css;
     bctx.drawImage(a, 0, 0);
     bctx.filter = 'none';
     [a, b] = [b, a];
   }
-  ctx.drawImage(a, 0, 0);
+  final();
 }
 
 /**
@@ -169,7 +178,7 @@ export async function renderPlan(
     ctx.save();
     if (item.kind === 'video') {
       place(ctx, item.transform, width, height);
-      drawVideo(ctx, item, width, height, plan.width, plan.height);
+      drawVideo(ctx, item, width, height, plan.width);
     } else {
       const { text, style, transform } = item.layer;
       place(ctx, transform, width, height);

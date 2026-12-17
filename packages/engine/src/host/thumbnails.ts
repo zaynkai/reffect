@@ -59,21 +59,25 @@ export async function generateThumbnails(video: DemuxedVideo, options: Thumbnail
   return out;
 }
 
-/** Draws a decoded frame filled into the canvas (cover), turned upright by `rotation` clockwise degrees. */
+/**
+ * Draws a decoded frame turned upright by `rotation` clockwise degrees, centred in the canvas. By default it fills the
+ * canvas (cover). With `box` it is drawn at exactly that size (in canvas units) and may extend past the canvas edges;
+ * give a box with the picture's own proportions to avoid any stretching.
+ */
 export function drawUpright(
   ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
   frame: PictureFrame,
   width: number,
   height: number,
   rotation: 0 | 90 | 180 | 270,
-  options: { clear?: boolean } = {},
+  options: { clear?: boolean; box?: { w: number } } = {},
 ): void {
   const fw = frame.displayWidth;
   const fh = frame.displayHeight;
   const quarter = rotation === 90 || rotation === 270;
   const sw = quarter ? fh : fw; // size of the picture after rotation
   const sh = quarter ? fw : fh;
-  const scale = Math.max(width / sw, height / sh);
+  const scale = options.box ? options.box.w / sw : Math.max(width / sw, height / sh);
   ctx.save();
   if (options.clear !== false) {
     ctx.fillStyle = '#000';

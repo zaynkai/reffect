@@ -74,7 +74,7 @@ function Editor() {
   // Keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || document.querySelector('[aria-modal="true"]')) return; // typing, or a dialog is open in front
       const s = useStudio.getState();
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();

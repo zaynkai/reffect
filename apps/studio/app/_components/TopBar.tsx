@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { T } from '../_lib/strings';
 import { selectCanRedo, selectCanUndo, selectProject, useStudio } from '../_state/studio';
 import { AccountNav } from './AccountNav';
-import { ExportModal } from './ExportModal';
+import { ExportCard } from './ExportCard';
 import { SettingsButton } from './SettingsModal';
 import { ArrowStartIcon, HelpIcon, RedoIcon, UndoIcon, UploadIcon } from './Icons';
 import { Logo } from './Logo';
@@ -81,7 +81,7 @@ export function TopBar({ className = '', onImport, minimal = false }: { classNam
         <AccountNav className="hidden lg:flex" />
       </div>
     </header>
-    {exporting && <ExportModal onClose={() => setExporting(false)} />}
+    {exporting && <ExportCard onClose={() => setExporting(false)} />}
     </>
   );
 }

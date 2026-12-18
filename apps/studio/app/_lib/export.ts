@@ -1,7 +1,8 @@
 import { planAudio, planFrame, projectDuration, type Id, type Project } from '@reffect/engine';
 import type { VideoSource } from '@reffect/engine/host';
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, Muxer } from 'mp4-muxer';
 import { mixdown } from './audio';
+import type { ExportFormatId } from './export-formats';
 import { renderPlan } from './render';
 
 export interface ExportOptions {
@@ -11,8 +12,24 @@ export interface ExportOptions {
   audio: Record<Id, AudioBuffer>;
   /** 1 is the project's own size; 0.5 is half of each side. */
   scale: number;
+  format?: ExportFormatId;
+  /** Where to write as it goes (a file the person chose). Without it the whole video is built in memory and returned. */
+  sink?: FileSystemWritableFileStream;
   onProgress(done: number, total: number): void;
+  /** Which step it is on. */
+  onStage?(stage: ExportStage): void;
+  /** Called now and then with the canvas the frames are drawn on, so a screen can show the video being built. */
+  onFrame?(canvas: HTMLCanvasElement): void;
   signal: AbortSignal;
+}
+
+export type ExportStage = 'prepare' | 'video' | 'audio' | 'finish';
+
+export interface ExportResult {
+  /** The finished file, or null when it was written to `sink`. */
+  blob: Blob | null;
+  width: number;
+  height: number;
 }
 
 export type ExportFailure = 'unsupported' | 'empty';
@@ -26,17 +43,25 @@ const even = (n: number) => Math.max(2, Math.round(n / 2) * 2); // video encoder
 /** True where this browser can encode video at all. */
 export const canExport = () => typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
 
-/** Renders every frame of the project with the same renderer the preview uses, encodes it, and returns an MP4. */
-export async function exportProject({ project, sources, audio, scale, onProgress, signal }: ExportOptions): Promise<Blob> {
+/** Video bitrate for a size and frame rate: enough for clean edges, capped for phones and players. */
+export const videoBitrate = (width: number, height: number, fps: number): number => Math.min(40_000_000, Math.max(2_000_000, Math.round(width * height * fps * 0.1)));
+export const AUDIO_BITRATE = 192_000;
+
+/** The size an export comes out at. */
+export const exportSize = (project: Project, scale: number) => ({ width: even(project.settings.width * scale), height: even(project.settings.height * scale) });
+
+/** Renders every frame of the project with the same renderer the preview uses, encodes it, and writes an MP4. */
+export async function exportProject({ project, sources, audio, scale, format = 'mp4', sink, onProgress, onStage, onFrame, signal }: ExportOptions): Promise<ExportResult> {
+  if (format !== 'mp4') throw new ExportError('unsupported');
+  onStage?.('prepare');
   const duration = projectDuration(project);
   if (duration <= 0) throw new ExportError('empty');
   if (!canExport()) throw new ExportError('unsupported');
 
   const { fps } = project.settings;
-  const width = even(project.settings.width * scale);
-  const height = even(project.settings.height * scale);
+  const { width, height } = exportSize(project, scale);
   const total = Math.max(1, Math.ceil((duration / 1e6) * fps));
-  const bitrate = Math.min(40_000_000, Math.max(2_000_000, Math.round(width * height * fps * 0.1)));
+  const bitrate = videoBitrate(width, height, fps);
 
   // H.264 first (plays everywhere); VP9 where it is the only thing the browser can encode.
   const candidates = [
@@ -57,17 +82,17 @@ export async function exportProject({ project, sources, audio, scale, onProgress
   let audioCodec: { mux: 'aac' | 'opus'; enc: string } | null = null;
   if (segments.length && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
     for (const c of [{ mux: 'aac' as const, enc: 'mp4a.40.2' }, { mux: 'opus' as const, enc: 'opus' }]) {
-      const ok = await AudioEncoder.isConfigSupported({ codec: c.enc, sampleRate: SAMPLE_RATE, numberOfChannels: 2, bitrate: 192_000 });
+      const ok = await AudioEncoder.isConfigSupported({ codec: c.enc, sampleRate: SAMPLE_RATE, numberOfChannels: 2, bitrate: AUDIO_BITRATE });
       if (ok.supported) { audioCodec = c; break; }
     }
   }
 
-  const target = new ArrayBufferTarget();
+  const target = sink ? new FileSystemWritableFileStreamTarget(sink) : new ArrayBufferTarget();
   const muxer = new Muxer({
     target,
     video: { codec: chosen.muxer, width, height, frameRate: fps },
     ...(audioCodec ? { audio: { codec: audioCodec.mux, numberOfChannels: 2, sampleRate: SAMPLE_RATE } } : {}),
-    fastStart: 'in-memory',
+    fastStart: sink ? false : 'in-memory', // a file written as it goes keeps its index at the end
   });
   let failure: unknown = null;
   const encoder = new VideoEncoder({
@@ -82,7 +107,9 @@ export async function exportProject({ project, sources, audio, scale, onProgress
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new ExportError('unsupported');
 
+  let lastShown = 0;
   try {
+    onStage?.('video');
     const frameUs = Math.round(1e6 / fps);
     for (let i = 0; i < total; i++) {
       if (signal.aborted) throw new DOMException('cancelled', 'AbortError');
@@ -92,6 +119,7 @@ export async function exportProject({ project, sources, audio, scale, onProgress
       const frame = new VideoFrame(canvas, { timestamp: i * frameUs, duration: frameUs });
       encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 });
       frame.close();
+      if (onFrame && performance.now() - lastShown > 120) { lastShown = performance.now(); onFrame(canvas); }
       while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4)); // let the encoder catch up
       if (i % 3 === 0) { onProgress(i + 1, total); await new Promise((r) => setTimeout(r)); } // let the page breathe
     }
@@ -99,10 +127,11 @@ export async function exportProject({ project, sources, audio, scale, onProgress
     if (failure) throw failure;
 
     if (audioCodec) {
+      onStage?.('audio');
       const mixed = await mixdown(segments, audio, duration, SAMPLE_RATE);
       const audioEncoder = new AudioEncoder({ output: (chunk, meta) => muxer.addAudioChunk(chunk, meta), error: (e) => { failure = e; } });
       try {
-        audioEncoder.configure({ codec: audioCodec.enc, sampleRate: SAMPLE_RATE, numberOfChannels: 2, bitrate: 192_000 });
+        audioEncoder.configure({ codec: audioCodec.enc, sampleRate: SAMPLE_RATE, numberOfChannels: 2, bitrate: AUDIO_BITRATE });
         const left = mixed.getChannelData(0);
         const right = mixed.numberOfChannels > 1 ? mixed.getChannelData(1) : left;
         const block = 4800; // 100 ms
@@ -123,9 +152,15 @@ export async function exportProject({ project, sources, audio, scale, onProgress
       }
       if (failure) throw failure;
     }
+    onStage?.('finish');
     muxer.finalize();
+    onFrame?.(canvas);
+    if (sink) await sink.close();
     onProgress(total, total);
-    return new Blob([target.buffer], { type: 'video/mp4' });
+    return { blob: sink ? null : new Blob([(target as ArrayBufferTarget).buffer], { type: 'video/mp4' }), width, height };
+  } catch (e) {
+    if (sink) await sink.abort().catch(() => undefined); // the half-written file is thrown away; a file that was already there stays
+    throw e;
   } finally {
     if (encoder.state !== 'closed') encoder.close();
   }

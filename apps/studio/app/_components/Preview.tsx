@@ -130,7 +130,9 @@ export function Preview({ className = '' }: { className?: string }) {
 
   // The box, in percent of the picture so it follows any preview size.
   const now = target ? { ...target.transform, ...(live ?? {}) } : null;
-  const size = target?.kind === 'text' ? textBox(target.text, { ...target.style, size: live?.size ?? target.style.size }, ch) : { w: cw, h: ch };
+  // A video is drawn at its own size (scale 1 = its pixels), so its box is that picture, not the whole frame.
+  const media = target?.kind === 'video' ? project.media[target.mediaId] : undefined;
+  const size = target?.kind === 'text' ? textBox(target.text, { ...target.style, size: live?.size ?? target.style.size }, ch) : media?.width && media.height ? { w: (media.width / project.settings.width) * cw, h: (media.height / project.settings.height) * ch } : { w: cw, h: ch };
   const box = now ? { cx: (0.5 + (now.x ?? 0)) * 100, cy: (0.5 + (now.y ?? 0)) * 100, w: ((size.w * (now.scale ?? 1)) / cw) * 100, h: ((size.h * (now.scale ?? 1)) / ch) * 100 } : null;
   const outside = !!now && (Math.abs(now.x ?? 0) > 0.5 || Math.abs(now.y ?? 0) > 0.5);
 
@@ -205,7 +207,7 @@ export function Preview({ className = '' }: { className?: string }) {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col items-center px-3">
-        <div ref={stage} className="relative min-h-0 max-w-full flex-1 shadow-[0_0_0_1px_rgb(255_255_255/0.12)]" style={{ aspectRatio: `${width} / ${height}` }}>
+        <div ref={stage} className="relative min-h-0 max-w-full flex-1" style={{ aspectRatio: `${width} / ${height}` }}>
           <canvas ref={canvas} id="preview-canvas" width={cw} height={ch} className="size-full bg-black" />
           {live?.snapX && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-y-0 start-1/2 z-10 w-px" />}
           {live?.snapY && <span aria-hidden className="bg-cyan pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px" />}
@@ -249,7 +251,7 @@ export function Preview({ className = '' }: { className?: string }) {
       </div>
 
       <div className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3">
-        <div dir="ltr" className="flex items-center gap-1 justify-self-end pe-2 font-mono text-xs tabular-nums">
+        <div dir="ltr" className="flex items-center gap-1 justify-self-start font-mono text-xs tabular-nums">
           <TimeField playhead={playhead} disabled={duration === 0} />
           <span className="text-fg-subtle">/</span>
           <bdi className="text-fg-subtle">{formatTime(duration)}</bdi>
@@ -281,7 +283,7 @@ export function Preview({ className = '' }: { className?: string }) {
             <RepeatIcon size={16} />
           </button>
         </div>
-        <div dir="ltr" className="flex items-center gap-1 justify-self-start ps-2">
+        <div dir="ltr" className="flex items-center gap-1 justify-self-end">
           <button type="button" onClick={toggleMuteAll} aria-pressed={muteAll} aria-label={muteAll ? T.unmuteAll : T.muteAll} data-tip={muteAll ? T.unmuteAll : T.muteAll} className={iconBtn}>
             {muteAll || volume === 0 ? <SpeakerOffIcon size={16} /> : <SpeakerIcon size={16} />}
           </button>

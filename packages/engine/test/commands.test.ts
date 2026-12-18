@@ -170,23 +170,53 @@ describe('renameProject', () => {
   });
 });
 
-describe('chroma key', () => {
-  const keyed = () => build({ type: 'addMedia', media: media() }, { type: 'addTrack', trackId: 'v1', kind: 'video' }, { type: 'addClip', trackId: 'v1', clip: vclip('a', 0, 2) });
+describe('effects on a clip', () => {
+  const fx = (id: string, params: Record<string, number | string | boolean> = {}) => ({ id, effect: 'reffect.blur', enabled: true, params });
+  const withClip = () => build({ type: 'addMedia', media: media() }, { type: 'addTrack', trackId: 'v1', kind: 'video' }, { type: 'addClip', trackId: 'v1', clip: vclip('a', 0, 2) });
+  const effectsOf = (p: ReturnType<typeof basic>, id = 'a') => (p.tracks.flatMap((t) => t.clips).find((c) => c.id === id) as { effects?: { id: string; enabled: boolean; params: Record<string, unknown> }[] }).effects;
 
-  it('sets, validates and removes a key on a video clip', () => {
-    const p = keyed();
-    const on = applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { chroma: { color: '#00FF00', similarity: 0.4, smoothness: 0.1 } } });
-    expect(on.ok && (on.value.tracks[0]!.clips[0] as { chroma?: unknown }).chroma).toEqual({ color: '#00FF00', similarity: 0.4, smoothness: 0.1 });
-    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { chroma: { color: 'green', similarity: 0.4, smoothness: 0.1 } } }))).toBe('invalid-argument');
-    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'a', patch: { chroma: { color: '#00FF00', similarity: 2, smoothness: 0.1 } } }))).toBe('invalid-argument');
-    if (!on.ok) return;
-    const off = applyCommand(on.value, { type: 'updateClip', clipId: 'a', patch: { chroma: null } });
-    expect(off.ok && (off.value.tracks[0]!.clips[0] as { chroma?: unknown }).chroma).toBeNull();
+  it('adds, orders, updates and removes effects', () => {
+    let p = withClip();
+    const run = (cmd: Parameters<typeof applyCommand>[1]) => { const r = applyCommand(p, cmd); if (!r.ok) throw new Error(r.error.message); p = r.value; };
+    run({ type: 'addEffect', clipId: 'a', effect: fx('e1', { radius: 8 }) });
+    run({ type: 'addEffect', clipId: 'a', effect: fx('e2') });
+    run({ type: 'addEffect', clipId: 'a', effect: fx('e0'), index: 0 });
+    expect(effectsOf(p)!.map((e) => e.id)).toEqual(['e0', 'e1', 'e2']);
+    run({ type: 'moveEffect', clipId: 'a', effectId: 'e0', index: 2 });
+    expect(effectsOf(p)!.map((e) => e.id)).toEqual(['e1', 'e2', 'e0']);
+    run({ type: 'updateEffect', clipId: 'a', effectId: 'e1', patch: { params: { radius: 20 } } });
+    run({ type: 'updateEffect', clipId: 'a', effectId: 'e1', patch: { enabled: false } });
+    expect(effectsOf(p)![0]).toMatchObject({ id: 'e1', enabled: false, params: { radius: 20 } });
+    run({ type: 'removeEffect', clipId: 'a', effectId: 'e2' });
+    expect(effectsOf(p)!.map((e) => e.id)).toEqual(['e1', 'e0']);
   });
 
-  it('does not apply to text clips', () => {
-    const p = build({ type: 'addTrack', trackId: 't1', kind: 'text' }, { type: 'addClip', trackId: 't1', clip: tclip('x', 0, 2) });
-    expect(errCode(applyCommand(p, { type: 'updateClip', clipId: 'x', patch: { chroma: null } }))).toBe('invalid-argument');
+  it('works on text clips and refuses audio and adjustment clips', () => {
+    const t = build({ type: 'addTrack', trackId: 't1', kind: 'text' }, { type: 'addClip', trackId: 't1', clip: tclip('x', 0, 2) });
+    expect(errCode(applyCommand(t, { type: 'addEffect', clipId: 'x', effect: fx('e1') }))).toBe('ok');
+    const a = build({ type: 'addMedia', media: media('m2', 10, 'audio') }, { type: 'addTrack', trackId: 'a1', kind: 'audio' }, { type: 'addClip', trackId: 'a1', clip: { id: 'au', kind: 'audio', mediaId: 'm2', start: 0, duration: 1_000_000, sourceStart: 0, speed: 1, volume: 1 } });
+    expect(errCode(applyCommand(a, { type: 'addEffect', clipId: 'au', effect: fx('e1') }))).toBe('invalid-argument');
+  });
+
+  it('rejects bad instances, duplicate ids, unknown targets and out-of-range indexes', () => {
+    const p = withClip();
+    expect(errCode(applyCommand(p, { type: 'addEffect', clipId: 'a', effect: { ...fx('e1'), effect: '' } }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(p, { type: 'addEffect', clipId: 'a', effect: fx('e1', { radius: Number.NaN }) }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(p, { type: 'addEffect', clipId: 'nope', effect: fx('e1') }))).toBe('not-found');
+    expect(errCode(applyCommand(p, { type: 'addEffect', clipId: 'a', effect: fx('e1'), index: 3 }))).toBe('invalid-argument');
+    const one = applyCommand(p, { type: 'addEffect', clipId: 'a', effect: fx('e1') });
+    if (!one.ok) throw new Error('setup');
+    expect(errCode(applyCommand(one.value, { type: 'addEffect', clipId: 'a', effect: fx('e1') }))).toBe('duplicate-id');
+    expect(errCode(applyCommand(one.value, { type: 'removeEffect', clipId: 'a', effectId: 'zz' }))).toBe('not-found');
+    expect(errCode(applyCommand(one.value, { type: 'updateEffect', clipId: 'a', effectId: 'e1', patch: { params: { radius: Infinity } } }))).toBe('invalid-argument');
+    expect(errCode(applyCommand(one.value, { type: 'moveEffect', clipId: 'a', effectId: 'e1', index: 1 }))).toBe('invalid-argument');
+  });
+
+  it('is one undoable step per command and survives a split on both halves', () => {
+    const one = applyCommand(withClip(), { type: 'addEffect', clipId: 'a', effect: fx('e1') });
+    if (!one.ok) throw new Error('setup');
+    const split = applyCommand(one.value, { type: 'splitClip', clipId: 'a', at: seconds(1), newClipId: 'b' });
+    expect(split.ok && [effectsOf(split.value, 'a')?.length, effectsOf(split.value, 'b')?.length]).toEqual([1, 1]);
   });
 });
 

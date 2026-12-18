@@ -36,6 +36,14 @@ export const SettingsIcon = icon(<><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 
 export const ImageIcon = icon(<><rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></>);
 export const MusicIcon = icon(<><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></>);
 export const FileIcon = icon(<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /></>);
+export const ChevronUpIcon = icon(<path d="m6 15 6-6 6 6" />);
+export const ChevronDownIcon = icon(<path d="m6 9 6 6 6-6" />);
+export const MoreIcon = icon(<><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></>);
+export const RippleIcon = icon(<><path d="m7 8-4 4 4 4" /><path d="m17 8 4 4-4 4" /><path d="M3 12h18" /></>);
+export const ArrowStartIcon = icon(<><path d="M19 12H5" /><path d="m12 19-7-7 7-7" /></>);
+export const CpuIcon = icon(<><rect width="16" height="16" x="4" y="4" rx="2" /><rect width="6" height="6" x="9" y="9" rx="1" /><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" /></>);
+export const MessageIcon = icon(<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />);
+export const UserIcon = icon(<><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>);
 export const CheckIcon = icon(<path d="m5 12 5 5L20 7" />);
 export const XIcon = icon(<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>);
 export const AlignStartIcon = icon(<><path d="M4 6h16" /><path d="M4 12h10" /><path d="M4 18h13" /></>);

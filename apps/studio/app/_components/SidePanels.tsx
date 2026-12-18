@@ -1,6 +1,8 @@
 'use client';
 
-import { T } from '../_lib/strings';
+import { CATEGORY_NAMES, effectTargets, localize, type EffectCategory, type EffectDefinition } from '@reffect/engine';
+import { useEffects } from '../_lib/effects';
+import { T, useLocale } from '../_lib/strings';
 import { useStudio } from '../_state/studio';
 import { FilmIcon, FolderIcon, NodesIcon, SparklesIcon, TextIcon } from './Icons';
 import { MediaPanel } from './MediaPanel';
@@ -42,7 +44,7 @@ export function SidePanel({ panel, onPanel, onImport, className = '' }: { panel:
       <div role="tabpanel" className={`${sectionCard} flex-1`}>
         {panel === 'media' && <MediaPanel onImport={onImport} />}
         {panel === 'text' && <TextPanel />}
-        {panel === 'effects' && <SoonPanel panel="effects" />}
+        {panel === 'effects' && <EffectsPanel onAdded={() => onPanel('nodes')} />}
         {panel === 'nodes' && <NodesPanel />}
       </div>
     </aside>
@@ -71,18 +73,48 @@ function TextPanel() {
   );
 }
 
-/** Effects live here once their tools exist; until then the panel says so plainly. */
-function SoonPanel({ panel }: { panel: 'effects' }) {
-  const tab = TABS.find((t) => t.id === panel)!;
+/** Every effect that can be used, by category. Double-click (or Enter) puts one on the selected clip and opens its settings. */
+function EffectsPanel({ onAdded }: { onAdded(): void }) {
+  const registry = useEffects();
+  const locale = useLocale();
+  const add = useStudio((s) => s.addEffectToSelection);
+  const kinds = useStudio((s) => {
+    const sel = s.selection.length === 1 ? s.history.present.tracks.flatMap((t) => t.clips).find((c) => c.id === s.selection[0]) : undefined;
+    return sel?.kind ?? null;
+  });
+  const groups = new Map<EffectCategory | 'other', EffectDefinition[]>();
+  for (const d of registry.list()) groups.set(d.category ?? 'other', [...(groups.get(d.category ?? 'other') ?? []), d]);
+  const groupName = (c: EffectCategory | 'other') => (c === 'other' ? T.effectsOther : localize(CATEGORY_NAMES[c], locale));
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-10 shrink-0 items-center ps-3 pe-1.5">
-        <h2 className={sectionLabel}>{tab.label()}</h2>
+        <h2 className={sectionLabel}>{T.navEffects}</h2>
       </div>
-      <div className="text-fg-subtle flex flex-1 flex-col items-center justify-center gap-2 px-4 pb-6 text-center text-xs">
-        <tab.Icon size={22} />
-        <span className="text-fg-muted text-sm">{T.comingSoon}</span>
-        {T.comingSoonHint}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-3">
+        <p className="text-fg-subtle px-1 text-xs">{T.effectsHint}</p>
+        {[...groups].map(([category, defs]) => (
+          <section key={category} className="flex flex-col gap-1.5">
+            <h3 className="text-fg-subtle px-1 text-[11px] font-medium">{groupName(category)}</h3>
+            {defs.map((d) => {
+              const usable = kinds !== null && (kinds === 'video' || kinds === 'text') && effectTargets(d).includes(kinds);
+              const go = () => { if (add(d.id)) onAdded(); };
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onDoubleClick={go}
+                  onKeyDown={(e) => { if (e.key === 'Enter') go(); }}
+                  data-tip={d.description ? localize(d.description, locale) : undefined}
+                  className={`bg-canvas hover:bg-raised flex h-10 w-full items-center gap-2 rounded-md px-3 text-start text-xs outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${usable || kinds === null ? 'text-fg' : 'text-fg-subtle'}`}
+                >
+                  <SparklesIcon size={14} />
+                  <span className="min-w-0 flex-1 truncate">{localize(d.name, locale)}</span>
+                </button>
+              );
+            })}
+          </section>
+        ))}
       </div>
     </div>
   );

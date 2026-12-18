@@ -1,5 +1,6 @@
 'use client';
 
+import { pickMedia } from '../_lib/storage';
 import { T } from '../_lib/strings';
 import { formatTime } from '../_lib/render';
 import { selectProject, useStudio } from '../_state/studio';
@@ -22,6 +23,9 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
   const openMenu = useStudio((s) => s.openMenu);
   const removeMedia = useStudio((s) => s.removeMedia);
   const busy = useStudio((s) => s.busy);
+  const missing = useStudio((s) => s.missing);
+  const relink = useStudio((s) => s.relinkMedia);
+  const allow = useStudio((s) => s.allowLinkedAccess);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -72,6 +76,19 @@ export function MediaPanel({ onImport }: { onImport: () => void }) {
                   })()}
                 </span>
               </button>
+              {missing[m.id] && (
+                // The file could not be opened by itself: the browser wants access again, or the file has to be found.
+                <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5 text-[11px]">
+                  <span className="text-crimson">{missing[m.id] === 'permission' ? T.mediaNeedsPermission : T.mediaMissing}</span>
+                  <button
+                    type="button"
+                    onClick={() => (missing[m.id] === 'permission' ? void allow() : void pickMedia(false).then((p) => { if (p[0]) void relink(m.id, p[0]); }))}
+                    className="bg-raised text-fg hover:bg-line h-7 rounded-full px-3 text-[11px] font-medium outline-2 outline-transparent focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]"
+                  >
+                    {missing[m.id] === 'permission' ? T.mediaAllow : T.mediaLocate}
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}

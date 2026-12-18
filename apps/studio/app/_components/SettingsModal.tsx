@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { collectDiagnostics, readLiveMetrics, type DiagnosticsReport } from '../_lib/diagnostics';
 import { canLinkMedia, readMediaMode, writeMediaMode, type MediaMode } from '../_lib/storage';
 import { DEFAULT_PROJECT_NAME, LOCALES, setLocale, T, useLocale, type Locale } from '../_lib/strings';
 import { selectProject, useStudio } from '../_state/studio';
-import { CheckIcon, SettingsIcon } from './Icons';
+import { CpuIcon, FilmIcon, FolderIcon, GlobeIcon, SettingsIcon } from './Icons';
 import { Modal } from './Modal';
-import { iconBtn, pillSecondary, sectionLabel } from './ui';
+import { iconBtn, pillSecondary } from './ui';
 
 const SIZES = [
   { ratio: '16:9', w: 1920, h: 1080 },
@@ -20,7 +20,9 @@ const SIZES = [
 const FPS = [24, 25, 30, 50, 60];
 const field = 'bg-canvas text-fg h-9 rounded-md px-3 text-sm outline-none transition-shadow duration-200 ease-standard focus:shadow-[0_0_0_2px_var(--color-cyan)]';
 
-/** The gear in the header, and the settings dialog it opens: the project, the canvas size, the language, system diagnostics. */
+type SectionId = 'project' | 'language' | 'media' | 'system';
+
+/** The gear in the header, and the settings dialog it opens. */
 export function SettingsButton() {
   const [open, setOpen] = useState(false);
   return (
@@ -33,11 +35,78 @@ export function SettingsButton() {
   );
 }
 
+/** One setting: its name (and a line of help) on one side, the control on the other, a hairline under it. */
+function Setting({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-6 py-4">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-fg text-sm">{label}</span>
+        {hint && <span className="text-fg-subtle text-xs">{hint}</span>}
+      </div>
+      <div className="flex shrink-0 items-center justify-end">{children}</div>
+    </div>
+  );
+}
+
+/** A read-out: a name and a technical value. */
+function Reading({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-6 py-3 text-sm">
+      <span className="text-fg-muted shrink-0">{label}</span>
+      <bdi dir="ltr" className="text-fg min-w-0 text-end text-xs break-words tabular-nums">{children}</bdi>
+    </div>
+  );
+}
+
 function SettingsModal({ onClose }: { onClose(): void }) {
-  const locale = useLocale();
+  const [section, setSection] = useState<SectionId>('project');
+  const items: { id: SectionId; label: string; Icon: typeof FilmIcon }[] = [
+    { id: 'project', label: T.settingsProject, Icon: FilmIcon },
+    { id: 'language', label: T.language, Icon: GlobeIcon },
+    { id: 'media', label: T.mediaStorage, Icon: FolderIcon },
+    { id: 'system', label: T.settingsSystem, Icon: CpuIcon },
+  ];
+  const current = items.find((i) => i.id === section)!;
+
+  return (
+    <Modal title={T.settings} onClose={onClose} maxWidth="52rem">
+      <div className="flex flex-col gap-4 md:h-[28rem] md:flex-row md:gap-8">
+        <nav role="tablist" aria-orientation="vertical" aria-label={T.settings} className="flex shrink-0 gap-1 overflow-x-auto md:w-48 md:flex-col md:overflow-visible">
+          {items.map(({ id, label, Icon }) => {
+            const on = id === section;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => setSection(id)}
+                className={`flex h-10 shrink-0 items-center gap-3 rounded-md px-3 text-start text-sm outline-2 outline-transparent transition-colors duration-200 focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${on ? 'bg-raised text-fg' : 'text-fg-muted hover:text-fg hover:bg-raised'}`}
+              >
+                <Icon size={18} />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div role="tabpanel" aria-label={current.label} className="min-w-0 flex-1 md:overflow-y-auto md:pe-2">
+          <h3 className="text-fg text-base font-semibold">{current.label}</h3>
+          <div className="divide-line mt-1 flex flex-col divide-y">
+            {section === 'project' && <ProjectPanel />}
+            {section === 'language' && <LanguagePanel />}
+            {section === 'media' && <MediaPanel />}
+            {section === 'system' && <SystemPanel />}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ProjectPanel() {
   const project = useStudio(selectProject);
   const run = useStudio((s) => s.run);
-  const hasMedia = Object.keys(project.media).length > 0;
   const { width, height, fps } = project.settings;
   const [name, setName] = useState<string | null>(null);
   const [size, setSize] = useState<{ w: string; h: string } | null>(null);
@@ -53,136 +122,74 @@ function SettingsModal({ onClose }: { onClose(): void }) {
     if (Number.isFinite(w) && Number.isFinite(h) && w >= 16 && h >= 16 && (w !== width || h !== height)) run({ type: 'setSettings', settings: { width: w, height: h } });
     setSize(null);
   };
+  const ratio = SIZES.find((s) => s.w === width && s.h === height)?.ratio ?? 'custom';
+  const enter = (e: React.KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') e.currentTarget.blur(); };
 
   return (
-    <Modal title={T.settings} onClose={onClose}>
-      <div className="flex flex-col gap-6">
-        {hasMedia && (
-          <section className="flex flex-col gap-3">
-            <h3 className={sectionLabel}>{T.settingsProject}</h3>
-            <label className="flex flex-col gap-1.5 text-xs">
-              <span className="text-fg-muted">{T.projectName}</span>
-              <input
-                dir="auto"
-                maxLength={80}
-                value={name ?? (project.name === DEFAULT_PROJECT_NAME ? '' : project.name)}
-                placeholder={T.untitled}
-                onChange={(e) => setName(e.target.value)}
-                onBlur={commitName}
-                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-                className={field}
-              />
-            </label>
+    <>
+      <Setting label={T.projectName}>
+        <input dir="auto" maxLength={80} value={name ?? (project.name === DEFAULT_PROJECT_NAME ? '' : project.name)} placeholder={T.untitled} onChange={(e) => setName(e.target.value)} onBlur={commitName} onKeyDown={enter} className={`${field} w-56`} />
+      </Setting>
+      <Setting label={T.settingsRatio}>
+        <select
+          value={ratio}
+          onChange={(e) => { const s = SIZES.find((x) => x.ratio === e.target.value); if (s) run({ type: 'setSettings', settings: { width: s.w, height: s.h } }); }}
+          className={`${field} w-56`}
+        >
+          {SIZES.map((s) => <option key={s.ratio} value={s.ratio}>{s.ratio} · {s.w}×{s.h}</option>)}
+          {ratio === 'custom' && <option value="custom">{T.settingsCustom}</option>}
+        </select>
+      </Setting>
+      <Setting label={T.settingsSizePx}>
+        <div dir="ltr" className="flex items-center gap-2">
+          <input inputMode="numeric" aria-label={`${T.fieldWidth} (px)`} value={size?.w ?? String(width)} onChange={(e) => setSize({ w: e.target.value, h: size?.h ?? String(height) })} onBlur={commitSize} onKeyDown={enter} className={`${field} w-24 text-center tabular-nums`} />
+          <span className="text-fg-subtle text-sm">×</span>
+          <input inputMode="numeric" aria-label={`${T.fieldHeight} (px)`} value={size?.h ?? String(height)} onChange={(e) => setSize({ w: size?.w ?? String(width), h: e.target.value })} onBlur={commitSize} onKeyDown={enter} className={`${field} w-24 text-center tabular-nums`} />
+        </div>
+      </Setting>
+      <Setting label={T.settingsFps}>
+        <select value={fps} onChange={(e) => run({ type: 'setSettings', settings: { fps: Number(e.target.value) } })} className={`${field} w-56`}>
+          {(FPS.includes(fps) ? FPS : [...FPS, fps]).map((f) => <option key={f} value={f}>{f} fps</option>)}
+        </select>
+      </Setting>
+    </>
+  );
+}
 
-            <div className="flex flex-col gap-2 text-xs">
-              <span className="text-fg-muted">{T.canvasSize}</span>
-              <div className="grid grid-cols-3 gap-2">
-                {SIZES.map(({ ratio, w, h }) => {
-                  const on = width === w && height === h;
-                  const box = 28;
-                  return (
-                    <button
-                      key={ratio}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => run({ type: 'setSettings', settings: { width: w, height: h } })}
-                      className={`flex flex-col items-center gap-1.5 rounded-md px-2 py-2.5 outline-2 outline-transparent focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${on ? 'bg-raised text-fg shadow-[inset_0_0_0_1px_var(--color-cyan)]' : 'bg-canvas text-fg-muted hover:text-fg'}`}
-                    >
-                      <span className="rounded-[3px] border border-current" style={{ width: w >= h ? box : (box * w) / h, height: h > w ? box : (box * h) / w }} />
-                      <bdi className="text-xs font-medium">{ratio}</bdi>
-                      <bdi className="text-fg-subtle text-[10px]">{w}×{h}</bdi>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 items-end gap-2 text-xs" dir="ltr">
-              <label className="flex flex-col gap-1.5">
-                <span className="text-fg-muted">{T.fieldWidth} (px)</span>
-                <input inputMode="numeric" value={size?.w ?? String(width)} onChange={(e) => setSize({ w: e.target.value, h: size?.h ?? String(height) })} onBlur={commitSize} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} className={`${field} tabular-nums`} />
-              </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-fg-muted">{T.fieldHeight} (px)</span>
-                <input inputMode="numeric" value={size?.h ?? String(height)} onChange={(e) => setSize({ w: size?.w ?? String(width), h: e.target.value })} onBlur={commitSize} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} className={`${field} tabular-nums`} />
-              </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-fg-muted">{T.fpsLabel}</span>
-                <select value={FPS.includes(fps) ? fps : fps} onChange={(e) => run({ type: 'setSettings', settings: { fps: Number(e.target.value) } })} className={field}>
-                  {(FPS.includes(fps) ? FPS : [...FPS, fps]).map((f) => <option key={f} value={f}>{f} fps</option>)}
-                </select>
-              </label>
-            </div>
-          </section>
-        )}
-
-        <section role="radiogroup" aria-label={T.language} className="flex flex-col gap-3">
-          <h3 className={sectionLabel}>{T.language}</h3>
-          <div className="bg-canvas flex flex-col gap-1 rounded-md p-1">
-            {(Object.keys(LOCALES) as Locale[]).map((code) => {
-              const on = code === locale;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  lang={code}
-                  onClick={() => setLocale(code)}
-                  className={`flex h-9 items-center justify-between rounded-[calc(var(--radius-md)-4px)] px-3 text-sm outline-2 outline-transparent focus-visible:shadow-[0_0_0_2px_var(--color-cyan)] ${on ? 'bg-raised text-fg' : 'text-fg-muted hover:text-fg hover:bg-raised'}`}
-                >
-                  {LOCALES[code].label}
-                  {on && <CheckIcon size={16} />}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <MediaStorageSection />
-
-        <DiagnosticsSection />
-      </div>
-    </Modal>
+function LanguagePanel() {
+  const locale = useLocale();
+  return (
+    <Setting label={T.language} hint={T.settingsLanguageHint}>
+      <select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} className={`${field} w-56`}>
+        {(Object.keys(LOCALES) as Locale[]).map((code) => <option key={code} value={code} lang={code}>{LOCALES[code].label}</option>)}
+      </select>
+    </Setting>
   );
 }
 
 /** Whether new media is copied into the browser (opens by itself every time) or linked to the original file (takes no space). */
-function MediaStorageSection() {
+function MediaPanel() {
   const [mode, setMode] = useState<MediaMode>('copy');
   const [canLink, setCanLink] = useState(false);
   useEffect(() => { setMode(readMediaMode()); setCanLink(canLinkMedia()); }, []); // browser-only values, read after the first render
-  const choose = (m: MediaMode) => { writeMediaMode(m); setMode(m); };
-  const option = (m: MediaMode, label: string, disabled = false) => (
-    <label className={`flex items-center gap-2 text-xs ${disabled ? 'text-fg-subtle' : 'text-fg'}`}>
-      <input type="radio" name="media-storage" checked={mode === m} disabled={disabled} onChange={() => choose(m)} className="accent-cyan" />
-      {label}
-    </label>
-  );
   return (
-    <section className="flex flex-col gap-3">
-      <h3 className={sectionLabel}>{T.mediaStorage}</h3>
-      {option('copy', T.mediaStorageCopy)}
-      {option('link', T.mediaStorageLink, !canLink)}
-      <p className="text-fg-subtle text-[11px]">{canLink ? T.mediaStorageHint : `${T.mediaStorageHint} ${T.mediaStorageLinkUnavailable}`}</p>
-    </section>
-  );
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-4 text-xs">
-      <span className="text-fg-muted shrink-0">{label}</span>
-      <bdi dir="ltr" className="text-fg min-w-0 text-end break-words tabular-nums">{children}</bdi>
-    </div>
+    <>
+      <Setting label={T.mediaStorage}>
+        <select value={mode} onChange={(e) => { const m = e.target.value as MediaMode; writeMediaMode(m); setMode(m); }} className={`${field} w-64`}>
+          <option value="copy">{T.mediaStorageCopy}</option>
+          <option value="link" disabled={!canLink}>{T.mediaStorageLink}</option>
+        </select>
+      </Setting>
+      <p className="text-fg-subtle py-4 text-xs">{canLink ? T.mediaStorageHint : `${T.mediaStorageHint} ${T.mediaStorageLinkUnavailable}`}</p>
+    </>
   );
 }
 
 const yesNo = (v: boolean) => (v ? T.diagYes : T.diagNo);
 const names = (list: { label: string | null }[]) => (list.length ? `${list.length}${list.some((d) => d.label) ? ` · ${list.map((d, i) => d.label ?? `#${i + 1}`).join(', ')}` : ''}` : '0');
 
-/** Collected when the dialog opens (so editing never pays for it); only the cheap live numbers refresh while it stays open. */
-function DiagnosticsSection() {
+/** Collected when this section opens (so editing never pays for it); only the cheap live numbers refresh while it stays open. */
+function SystemPanel() {
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
 
   useEffect(() => {
@@ -204,39 +211,31 @@ function DiagnosticsSection() {
   };
 
   const r = report;
+  if (!r) return <p className="text-fg-subtle py-4 text-xs">{T.diagCollecting}</p>;
   const none = T.diagUnavailable;
   return (
-    <section className="flex flex-col gap-3">
-      <h3 className={sectionLabel}>{T.settingsSystem}</h3>
-      {!r ? (
-        <p className="text-fg-subtle text-xs">{T.diagCollecting}</p>
-      ) : (
-        <>
-          <div className="bg-canvas flex flex-col gap-2 rounded-md p-3">
-            <Row label={T.diagAppVersion}>{r.app.version}</Row>
-            <Row label={T.diagPlatform}>{r.environment.os}</Row>
-            <Row label={T.diagBrowser}>{`${r.environment.browser} ${r.environment.browserVersion}`.trim()}</Row>
-            <Row label={T.diagHardware}>{`${r.environment.hardwareConcurrency ?? '—'} / ${r.environment.deviceMemoryGb === null ? '—' : `~${r.environment.deviceMemoryGb} GB`}`}</Row>
-            <Row label={T.diagAudioOut}>{r.devices.error ? none : names(r.devices.audioOutputs)}</Row>
-            <Row label={T.diagAudioIn}>{r.devices.error ? none : names(r.devices.audioInputs)}</Row>
-            <Row label={T.diagVideoIn}>{r.devices.error ? none : names(r.devices.videoInputs)}</Row>
-            {r.devices.labelsHidden && <p className="text-fg-subtle text-[11px]">{T.diagLabelsHidden}</p>}
-          </div>
+    <>
+      <Reading label={T.diagAppVersion}>{r.app.version}</Reading>
+      <Reading label={T.diagPlatform}>{r.environment.os}</Reading>
+      <Reading label={T.diagBrowser}>{`${r.environment.browser} ${r.environment.browserVersion}`.trim()}</Reading>
+      <Reading label={T.diagHardware}>{`${r.environment.hardwareConcurrency ?? '—'} / ${r.environment.deviceMemoryGb === null ? '—' : `~${r.environment.deviceMemoryGb} GB`}`}</Reading>
+      <Reading label={T.diagAudioOut}>{r.devices.error ? none : names(r.devices.audioOutputs)}</Reading>
+      <Reading label={T.diagAudioIn}>{r.devices.error ? none : names(r.devices.audioInputs)}</Reading>
+      <Reading label={T.diagVideoIn}>{r.devices.error ? none : names(r.devices.videoInputs)}</Reading>
+      {r.devices.labelsHidden && <p className="text-fg-subtle py-3 text-xs">{T.diagLabelsHidden}</p>}
 
-          <div className="bg-canvas flex flex-col gap-2 rounded-md p-3">
-            <h4 className="text-fg text-xs font-medium">{T.diagnosticsTitle}</h4>
-            <Row label={T.diagRenderer}>{r.renderer.fallbackReason ? `${r.renderer.label} — ${r.renderer.fallbackReason}` : r.renderer.label}</Row>
-            <Row label={T.diagDecoder}>
-              {[r.decoder.label, r.decoder.codec, r.decoder.supported === null ? null : `${T.diagSupported}: ${yesNo(r.decoder.supported)}`, r.decoder.reason].filter(Boolean).join(' · ')}
-            </Row>
-            <Row label={T.diagCanvas}>{r.canvas ? r.canvas.summary : none}</Row>
-            <Row label={T.diagGpu}>{r.gpu ? `${r.gpu.label}${r.gpu.software ? ' (software)' : ''} · ${r.gpu.api === 'webgl2' ? 'WebGL2' : 'WebGL1'}` : 'WebGL unavailable'}</Row>
-            <Row label={T.diagFrames}>{r.frames.summary}</Row>
-          </div>
+      <h4 className="text-fg pt-5 pb-1 text-sm font-semibold">{T.settingsGraphics}</h4>
+      <div className="divide-line flex flex-col divide-y">
+        <Reading label={T.diagRenderer}>{r.renderer.fallbackReason ? `${r.renderer.label} — ${r.renderer.fallbackReason}` : r.renderer.label}</Reading>
+        <Reading label={T.diagDecoder}>
+          {[r.decoder.label, r.decoder.codec, r.decoder.supported === null ? null : `${T.diagSupported}: ${yesNo(r.decoder.supported)}`, r.decoder.reason].filter(Boolean).join(' · ')}
+        </Reading>
+        <Reading label={T.diagCanvas}>{r.canvas ? r.canvas.summary : none}</Reading>
+        <Reading label={T.diagGpu}>{r.gpu ? `${r.gpu.label}${r.gpu.software ? ' (software)' : ''} · ${r.gpu.api === 'webgl2' ? 'WebGL2' : 'WebGL1'}` : 'WebGL unavailable'}</Reading>
+        <Reading label={T.diagFrames}>{r.frames.summary}</Reading>
+      </div>
 
-          <button type="button" onClick={copy} className={`${pillSecondary} self-start`}>{T.diagnosticsCopy}</button>
-        </>
-      )}
-    </section>
+      <div className="pt-4"><button type="button" onClick={copy} className={pillSecondary}>{T.diagnosticsCopy}</button></div>
+    </>
   );
 }

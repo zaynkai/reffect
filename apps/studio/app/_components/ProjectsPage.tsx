@@ -7,6 +7,7 @@ import { createBlankProject, deleteProject, duplicateProject, listProjects, rena
 import { DEFAULT_PROJECT_NAME, LOCALES, T, useLocale } from '../_lib/strings';
 import { AccountNav } from './AccountNav';
 import { ConfirmModal } from './ConfirmModal';
+import { HelpFeedback } from './HelpFeedback';
 import { FilmIcon, MoreIcon, PlusIcon } from './Icons';
 import { Logo } from './Logo';
 import { PromptModal } from './PromptModal';
@@ -58,6 +59,7 @@ export default function ProjectsPage() {
       <header className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
         <Logo size={22} />
         <span className="ms-auto" />
+        <HelpFeedback />
         <AccountNav />
       </header>
 

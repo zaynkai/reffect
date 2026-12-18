@@ -51,7 +51,7 @@ export function SnapControl() {
 
   return (
     <>
-      <div className="flex items-center">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           aria-label={T.snap}
@@ -62,7 +62,7 @@ export function SnapControl() {
         >
           <MagnetIcon />
         </button>
-        <button ref={arrow} type="button" aria-label={T.snapOptions} aria-haspopup="dialog" aria-expanded={open} data-tip={T.snapOptions} onClick={toggleMenu} className="text-fg-muted hover:text-fg hover:bg-raised -ms-0.5 inline-flex h-8 w-5 items-center justify-center rounded-sm outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
+        <button ref={arrow} type="button" aria-label={T.snapOptions} aria-haspopup="dialog" aria-expanded={open} data-tip={T.snapOptions} onClick={toggleMenu} className="text-fg-muted hover:text-fg hover:bg-raised inline-flex h-8 w-6 items-center justify-center rounded-sm outline-2 outline-transparent transition-shadow duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
           <ChevronDownIcon size={12} />
         </button>
       </div>

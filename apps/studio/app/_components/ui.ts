@@ -17,3 +17,6 @@ export const MEDIA_MIME = 'application/x-reffect-media';
 /** A quiet text button for header and toolbar controls (language, zoom readout). */
 export const textBtn =
   'text-fg-muted hover:text-fg hover:bg-raised inline-flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs transition-shadow duration-200 ease-standard outline-2 outline-transparent focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]';
+
+/** A quiet text button for the header: no fill until hovered. */
+export const ghostBtn = 'text-fg-muted hover:text-fg hover:bg-raised inline-flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs outline-2 outline-transparent transition-[box-shadow,background-color,color] duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]';

@@ -253,7 +253,7 @@ export function ExportCard({ onClose }: { onClose(): void }) {
   );
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={T.exportTitle} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div role="dialog" aria-modal="true" aria-label={T.exportTitle} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
       <div ref={box} className="bg-panel flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-sm shadow-[0_24px_80px_rgb(0_0_0/0.7)]">
         <header className="flex h-12 shrink-0 items-center gap-2 px-2">
           <button type="button" onClick={leave} className="text-fg-muted hover:text-fg hover:bg-raised inline-flex h-8 items-center gap-1.5 rounded-sm px-2 text-xs outline-2 outline-transparent transition-[box-shadow,background-color,color] duration-200 ease-standard focus-visible:shadow-[0_0_0_2px_var(--color-cyan)]">
